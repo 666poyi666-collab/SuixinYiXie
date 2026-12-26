@@ -51,6 +51,7 @@ import java.util.concurrent.Executors;
 /** 原生 PDF + 手写验证原型。生产仓库仍由 Obsidian 插件负责全部业务逻辑。 */
 public final class MainActivity extends Activity {
     private static final int PICK_TREE = 1001;
+    private static final int MAX_PROTOTYPE_SIDECAR_CHARS = 32 * 1024 * 1024;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final List<PdfEntry> pdfs = new ArrayList<>();
@@ -252,6 +253,8 @@ public final class MainActivity extends Activity {
                 sidecarName = entry.name + ".ink.json";
                 sidecarUri = findSibling(entry.parentId, sidecarName);
                 String sidecarText = sidecarUri == null ? null : readText(sidecarUri);
+                if (sidecarText != null && sidecarText.length() > MAX_PROTOTYPE_SIDECAR_CHARS)
+                    throw new IllegalStateException("笔迹文件超过初版原型的 32 MB 限制，请先使用流式版本");
                 inkRoot = sidecarText == null || sidecarText.isEmpty() ? newEmptyDocument() : new JSONObject(sidecarText);
                 if (!inkRoot.has("version")) inkRoot.put("version", 3);
                 if (!inkRoot.has("pages")) inkRoot.put("pages", new JSONObject());
