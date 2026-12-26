@@ -370,9 +370,10 @@ public final class MainActivity extends Activity {
 
     private SaveResult writeSnapshot(JSONObject local, JSONObject base) throws Exception {
         JSONObject remote = null;
+        if (sidecarUri == null) sidecarUri = findSibling(currentParentId, sidecarName);
         if (sidecarUri != null) {
             String currentText = readText(sidecarUri);
-            if (currentText != null && sidecarHash != null && !sidecarHash.equals(hash(currentText)))
+            if (currentText != null && (sidecarHash == null || !sidecarHash.equals(hash(currentText))))
                 remote = new JSONObject(currentText);
         }
         boolean merged = remote != null;
