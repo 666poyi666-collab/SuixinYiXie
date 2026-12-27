@@ -253,7 +253,39 @@ final class LibraryScreen {
     private long last(PdfEntry e) { return model.times.getOrDefault(e.id,0L); }
     private int page(PdfEntry e) { return prefs.getInt("page:"+e.id,0); }
     private int tone(PdfEntry e) { return Math.floorMod(e.title.hashCode(),tints.length); }
-    private void choose(String key) { model.category=key; hideKeyboard(); search.setText(""); }
+    private void choose(String key) {
+        model.category=key; model.row=model.inset=0; hideKeyboard();
+        if(search.length()==0)refresh();else search.setText("");
+    }
+    boolean up(){
+        if(!model.category.startsWith("/"))return false;
+        choose(model.parent());return true;
+    }
+    private String folderName(String key){return key.isEmpty()?"根目录":key;}
+    private void folderBar(){
+        LinearLayout path=u.row();
+        TextView back=u.center("‹  上一级",13,BLUE,true);
+        u.tap(back,TINT,12,this::up);u.add(path,back,90,38);u.gap(path,12);
+        TextView trail=u.text("我的书库  ›  "+folderName(model.category.substring(1)).replace("/","  ›  "),13,SUB,false);
+        trail.setEllipsize(TextUtils.TruncateAt.START);trail.setSingleLine(true);
+        trail.setTooltipText(model.category.substring(1));u.add(path,trail,0,42);
+        u.add(recent,path,-1,46);
+        Map<String,Integer> children=model.children();
+        if(children.isEmpty())return;
+        HorizontalScrollView scroll=new HorizontalScrollView(u.c);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout line=u.row();scroll.addView(line);
+        for(Map.Entry<String,Integer> child:children.entrySet()){
+            String key=child.getKey(),name=key.substring(key.lastIndexOf('/')+1);
+            LinearLayout b=u.row();u.tap(b,SOFT,12,()->choose(key));u.pad(b,12,0);
+            u.add(b,u.icon(ic_folder,BLUE,0),18,18);u.gap(b,8);
+            TextView label=u.text(name,14,TEXT,true);label.setMaxWidth(u.d(180));u.add(b,label,-2,-1);
+            u.gap(b,10);u.add(b,u.text(""+child.getValue(),12,SUB,false),-2,-1);
+            u.label(b,"进入 "+key.substring(1));b.setTooltipText(name);
+            u.add(line,b,-2,44);u.gap(line,9);
+        }
+        u.gap(recent,7);u.add(recent,scroll,-1,46);
+    }
     private LinearLayout railIcon(int icon,int color,String label) {
         LinearLayout item=u.col(); item.setGravity(Gravity.CENTER);
         u.add(item,u.icon(icon,color,0),20,20);
@@ -284,7 +316,7 @@ final class LibraryScreen {
             u.add(nav,foldersTitle,-1,30);
             int i=0;
             for(Map.Entry<String,Integer> f:model.folders.entrySet())
-                navItem("/"+f.getKey(),f.getKey(),ic_folder,f.getValue(),colors[i++%colors.length]);
+                navItem("/"+f.getKey(),folderName(f.getKey()),ic_folder,f.getValue(),colors[i++%colors.length]);
         } else {
             boolean active=model.category.startsWith("/");
             LinearLayout b=railIcon(ic_folder,active?BLUE:SUB,"文件夹");
@@ -293,13 +325,13 @@ final class LibraryScreen {
                 String[] names=model.folders.keySet().toArray(new String[0]);
                 if(names.length==0) { Toast.makeText(u.c,"暂无可选文件夹",Toast.LENGTH_SHORT).show(); return; }
                 u.showDialog(new android.app.AlertDialog.Builder(u.c).setTitle("文件夹")
-                        .setItems(names,(dialog,i)->choose("/"+names[i])).create(),360);
+                        .setItems(Arrays.stream(names).map(this::folderName).toArray(String[]::new),(dialog,i)->choose("/"+names[i])).create(),360);
             });
             u.add(nav,b,-1,54);
         }
     }
     private void navItem(String key,String label,int icon,int number,int color) {
-        boolean active=model.category.equals(key);
+        boolean active=model.category.equals(key)||(key.startsWith("/")&&!key.equals("/")&&model.category.startsWith(key+"/"));
         LinearLayout item=wide?u.row():railIcon(icon,active?BLUE:color,key.isEmpty()?"书库":label.substring(0,2));
         if(wide) {
             u.pad(item,10,0);
@@ -329,9 +361,9 @@ final class LibraryScreen {
         model.apply();
         navigation();
         String name=model.category.equals("")?"我的书库":model.category.equals("@recent")?"最近阅读":
-                model.category.equals("@stars")?"星标讲义":model.category.substring(1);
+                model.category.equals("@stars")?"星标讲义":folderName(model.category.substring(model.category.lastIndexOf('/')+1));
         heading.setText(name); heading.setTooltipText(name);
-        section.setText(!model.query.isEmpty()?"搜索结果":model.category.isEmpty()?"全部讲义":"讲义");
+        section.setText(!model.query.isEmpty()?"搜索结果":model.category.isEmpty()?"全部讲义":model.children().isEmpty()?"讲义":"含子目录讲义");
         count.setText(model.shown.size()+" 份");
         rows.notifyDataSetChanged();
         if(model.shown.isEmpty()) {
@@ -341,6 +373,7 @@ final class LibraryScreen {
             return;
         }
         emptyScroll.setVisibility(View.GONE); list.setVisibility(View.VISIBLE); recent.removeAllViews();
+        if(model.category.startsWith("/"))folderBar();
         if(model.category.isEmpty() && model.query.isEmpty()) {
             if(prefs.getBoolean("showResume",true)){
                 PdfEntry head=model.history.isEmpty()?model.shown.get(0):model.history.get(0);
@@ -407,6 +440,7 @@ final class LibraryScreen {
                 PdfEntry item=book;
                 u.showDialog(new android.app.AlertDialog.Builder(u.c).setTitle("文件位置")
                     .setMessage(item.path).setPositiveButton("打开",(d,i)->actions.open(item))
+                    .setNeutralButton("原有批注",(d,i)->annotations(item))
                     .setNegativeButton("关闭",null).create(),428);
                 return true;
             });
@@ -448,9 +482,24 @@ final class LibraryScreen {
             }
             previews.bind(paper,e,0);
             title.setText(e.title);title.setTooltipText(e.title);
+            root.setTooltipText("长按讲义可查看位置、切换 PDF 原有批注");
             String parent=e.path.contains("/")?e.path.substring(0,e.path.lastIndexOf('/')):"根目录";
-            location.setText(parent+(last(e)>0&&prefs.getBoolean("resumePage",true)?"   ·   第 "+(page(e)+1)+" 页":""));
+            location.setText(!e.hold.isEmpty()?"等待核对 · "+parent:parent+(last(e)>0&&prefs.getBoolean("resumePage",true)?"   ·   第 "+(page(e)+1)+" 页":""));
             paintStar();
+        }
+        private void annotations(PdfEntry e){
+            String[] labels={"跟随系统","显示原有批注","隐藏原有批注"};
+            u.showDialog(new android.app.AlertDialog.Builder(u.c)
+                .setTitle("PDF 原有批注 · 新手写始终保留")
+                .setSingleChoiceItems(labels,e.annotationMode,(d,mode)->{
+                    d.dismiss();
+                    if(mode==e.annotationMode)return;
+                    prefs.edit().putInt("annot:"+e.id,mode).apply();
+                    e.annotationMode=mode;
+                    for(PdfEntry live:model.all)if(live.id.equals(e.id))live.annotationMode=mode;
+                    rememberScroll();previews.clearQueue();refresh();restoreScroll();
+                    Toast.makeText(u.c,labels[mode]+" · 原文件未修改",Toast.LENGTH_SHORT).show();
+                }).setNegativeButton("取消",null).create(),432);
         }
         private void paintStar() {
             boolean on=starred(book);

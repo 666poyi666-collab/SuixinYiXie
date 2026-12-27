@@ -59,7 +59,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         boolean loading;
         volatile boolean closed;
         Document(PdfEntry e,Uri t) {
-            entry=e;tree=t;store=new InkStore(app,t,e.parentId,e.name);
+            entry=e;tree=t;store=new InkStore(app,t,e.parentId,e.name);store.bind(e);
         }
         void close() {
             closed=true;
@@ -108,6 +108,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         if(previous.size()>16)previous.removeLast();
     }
     private void openDocument(PdfEntry entry,Uri tree,int requested,SubjectCatalog.Item target,Location place) {
+        if(!entry.hold.isEmpty()){host.error(entry.hold);return;}
         if(!active())inkView.applyReadingPreferences();
         if(opening||destroyed)return;
         opening=true;long token=++generation;

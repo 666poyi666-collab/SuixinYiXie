@@ -35,10 +35,8 @@ final class InkStore {
         this.tree = tree;
         this.parent = parent;
         this.name = name + ".ink.json";
-        this.directory = new File(context.getNoBackupFilesDir(), java.util.UUID.nameUUIDFromBytes(
-                (tree + "/" + parent + "/" + name).getBytes(StandardCharsets.UTF_8)).toString());
+        this.directory=ShelfTracker.localFolder(context,tree,parent,name);
     }
-
     static final class Page {
         final JSONArray base, strokes;
         final boolean existed;
@@ -49,6 +47,8 @@ final class InkStore {
         Page edit(JSONArray next){return new Page(base,next,existed,fingerprint);}
     }
 
+    private PdfEntry expectedBook;
+    void bind(PdfEntry expected){expectedBook=expected;}
     private Uri locate() throws IOException {
         documentTime=documentSize=-1;
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
@@ -59,12 +59,25 @@ final class InkStore {
             if (cursor == null || cursor.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING))
                 throw new IOException("目录尚未就绪");
             Uri found = null;
-            while (cursor.moveToNext()) if (name.equals(cursor.getString(1))) {
+            boolean foundPdf=false;
+            while (cursor.moveToNext()){
+                if(expectedBook!=null&&expectedBook.name.equals(cursor.getString(1))){
+                    if(foundPdf||!expectedBook.id.equals(cursor.getString(0))||
+                       expectedBook.bytes>0&&expectedBook.bytes!=cursor.getLong(2)||
+                       expectedBook.modified>0&&expectedBook.modified!=cursor.getLong(3))
+                        throw new IOException("讲义已经变化，请返回书库核对后再写");
+                    foundPdf=true;
+                }
+                if(!name.equals(cursor.getString(1)))continue;
                 if (found != null) throw new IOException("检测到同名笔迹文件");
                 documentSize=cursor.isNull(2)?-1:cursor.getLong(2);
                 documentTime=cursor.isNull(3)?-1:cursor.getLong(3);
                 found = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0));
             }
+            if(expectedBook!=null&&!foundPdf)throw new IOException("讲义已经移动，暂停写回，草稿保留在本机");
+            if(expectedBook!=null&&expectedBook.hadInk&&found==null)
+                throw new IOException("原笔迹暂未到达，暂停写回");
+            if(expectedBook!=null&&found!=null)expectedBook.hadInk=true;
             return found;
         }
     }

@@ -142,6 +142,9 @@ final class SyncCenter {
         String path=session.path(),status=session.status();
         boolean edit=session.active()&&(session.hasChanges()||!"已保存".equals(status));
         connection(sync,sync==null?"":sync.issue);
+        LinearLayout shelf=item(ic_folder,"书库目录",main.shelfReport(),session.active()?"回书库后更新":"检查",main.shelfWarning()?GOLD:BLUE);
+        u.tap(shelf,0,10,main::inspectShelf);add(shelf);
+        add(copy("这里检查的是平板本地文件。跨设备传输进度请查看 Syncthing。",SUB));
         if(!path.isEmpty()){
             ReceiptBook.Stamp record=records.records.get(path);
             boolean same=record!=null&&record.revision.equals(session.revision());
@@ -155,7 +158,7 @@ final class SyncCenter {
         }
         LinearLayout tabs=u.row();tabs.setBackground(u.shape(SOFT,12,0));
         int tasks=stats==null?0:stats.total;
-        String[] names={"笔迹 "+size,"待确认 "+pending,"学习 "+tasks,"副本 "+copies.size()};
+        String[] names={"笔迹 "+size,"待确认 "+pending,"学习 "+tasks,"副本 "+(copies.size()+main.shelfAlerts().size())};
         for(int n=0;n<names.length;n++){
             int tab=n;
             TextView b=u.center(names[n],13,segment==n?BLUE:SUB,segment==n);
@@ -195,8 +198,9 @@ final class SyncCenter {
                 add(copy("电脑收件后，在 Obsidian 的「核对并导入已收记录」中查看内容和排期。",SUB));
             }
         }else {
+            for(String alert:main.shelfAlerts())add(item(ic_folder,"移动或配对",alert,"待核对",GOLD));
             for(String f:copies)add(item(ic_copy,f.substring(f.lastIndexOf('/')+1),f,"已保留",GOLD));
-            if(copies.isEmpty()){u.gap(body,12);add(copy("上次扫描没有发现同步冲突或恢复副本。",SUB));}
+            if(copies.isEmpty()&&main.shelfAlerts().isEmpty()){u.gap(body,12);add(copy("上次扫描没有发现同步冲突或恢复副本。",SUB));}
         }
         u.gap(body,13);u.divider(body,false);u.gap(body,12);
         String time=sync!=null&&sync.lastCheck>0?"回执刷新于 "+stamp.format(new Date(sync.lastCheck))+"。":"";

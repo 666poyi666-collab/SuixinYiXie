@@ -53,7 +53,7 @@ final class Previews {
     void prefetch(PdfEntry entry){enqueue(null,entry,0);}
     private void enqueue(ImageView view,PdfEntry entry,int page) {
         if(worker.isShutdown())return;
-        String key=CoverStore.key(entry.uri.toString(),entry.modified,entry.bytes,page);
+        String key=CoverStore.key(entry.uri.toString(),entry.modified,entry.bytes,page)+"/mode"+entry.annotationMode;
         Bitmap bitmap=memory.get(key);
         if(view!=null){
             // A bound view may still hold a valid cover evicted from the shared LRU.

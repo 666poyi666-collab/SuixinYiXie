@@ -1,0 +1,12 @@
+.sxxy-clean-paper {
+  position: absolute !important;
+  inset: 0;
+  pointer-events: none !important;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0;
+}
+.sxxy-paper-active .annotationLayer > section:not(.linkAnnotation):not(.widgetAnnotation) {
+  visibility: hidden;
+  pointer-events: none;
+}

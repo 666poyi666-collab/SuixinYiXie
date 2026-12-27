@@ -13,6 +13,16 @@ final class VaultIndex {
     final List<String> copies=new ArrayList<>();
     private final Map<String,Uri> inputs=new HashMap<>();
     final SubjectCatalog subjects=new SubjectCatalog();
+    final Map<String,Uri> sidecars=new HashMap<>();
+    final Set<String> inks=sidecars.keySet();
+    final Map<String,String> versions=new HashMap<>();
+    ShelfTracker tracker;
+    boolean same(VaultIndex other){
+        return versions.equals(other.versions)&&copies.equals(other.copies);
+    }
+    void prepare(android.content.Context context)throws IOException{
+        tracker=new ShelfTracker(context,tree,result,sidecars);
+    }
 
     String text(String path,int limit) throws IOException {
         Uri address=inputs.get(path);
@@ -30,6 +40,8 @@ final class VaultIndex {
     }
     void indexSubjects() {
         subjects.documents(result);
+        if(tracker!=null)for(Map.Entry<String,PdfEntry> alias:tracker.result.aliases.entrySet())
+            subjects.books.putIfAbsent(alias.getKey(),alias.getValue());
         for(String path:SubjectCatalog.INPUTS) if(inputs.containsKey(path)) {
             try { subjects.read(path,text(path,8*1024*1024)); }
             catch(Exception e) { subjects.errors.add(path); }
@@ -58,20 +70,34 @@ final class VaultIndex {
     List<PdfEntry> scan() throws IOException {
         visit(DocumentsContract.getTreeDocumentId(tree),"");
         result.sort(Comparator.comparing(e -> e.path, String.CASE_INSENSITIVE_ORDER));
+        Collections.sort(copies);
+        for(PdfEntry entry:result)entry.hadInk=inks.contains(entry.path);
         return result;
     }
     private void visit(String parent,String prefix) throws IOException {
-        if (!seen.add(parent) || Thread.currentThread().isInterrupted()) return;
+        if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+        if(!seen.add(parent))return;
         Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent);
         Map<String,String> dirs=new LinkedHashMap<>();
         try(Cursor cursor=resolver.query(children,new String[]{Document.COLUMN_DOCUMENT_ID,
                 Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_LAST_MODIFIED,Document.COLUMN_SIZE},null,null,null)) {
-            if(cursor==null) throw new IOException("读取目录失败 " + prefix);
+            if(cursor==null||cursor.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING)||
+                    cursor.getExtras().getString(DocumentsContract.EXTRA_ERROR)!=null)
+                throw new IOException("读取目录失败 " + prefix);
             while(cursor.moveToNext()) {
                 String id=cursor.getString(0), name=cursor.getString(1);
                 if(name==null || name.startsWith(".")) continue;
-                if(Document.MIME_TYPE_DIR.equals(cursor.getString(2))) {
+                String key=prefix+name;
+                boolean dir=Document.MIME_TYPE_DIR.equals(cursor.getString(2));
+                if(!dir&&(name.toLowerCase(Locale.ROOT).endsWith(".pdf")||name.endsWith(".pdf.ink.json")
+                        ||SubjectCatalog.INPUTS.contains(key)||SubjectCatalog.note(key))){
+                    if(versions.put(key,id+"|"+cursor.getLong(3)+"|"+cursor.getLong(4))!=null)
+                        throw new IOException("发现相同路径的文件，请核对目录");
+                }
+                if(dir) {
                     if(!name.equalsIgnoreCase("node_modules") && !(prefix.equals("生物语文/插件源码/")&&!name.equals("src"))) dirs.put(id,prefix+name+"/");
+                } else if(name.endsWith(".pdf.ink.json")){
+                    sidecars.put(key.substring(0,key.length()-9),DocumentsContract.buildDocumentUriUsingTree(tree,id));
                 } else if(name.contains(".pdf.ink.sync-conflict-") || name.contains(".pdf.ink.json.sync-conflict-") ||
                         name.contains(".pdf.ink.json.recovery-") || name.contains(".pdf.ink.json.recovered-")) {
                     copies.add(prefix+name);

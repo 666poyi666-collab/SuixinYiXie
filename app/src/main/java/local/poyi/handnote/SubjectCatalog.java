@@ -62,7 +62,7 @@ final class SubjectCatalog {
     String subject(String path) {
         String choice="";
         for(Map.Entry<String,List<Item>> group:groups.entrySet()) {
-            for(Item i:group.getValue()) if(i.page>0 && i.path.equals(path)) {
+            for(Item i:group.getValue()) if(i.page>0 && (i.path.equals(path)||resolve(path)!=null&&resolve(i.path)==resolve(path))) {
                 if(!choice.isEmpty() && !choice.equals(group.getKey())) return "";
                 choice=group.getKey(); break;
             }

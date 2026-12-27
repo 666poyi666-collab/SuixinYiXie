@@ -1,0 +1,9 @@
+{
+  "id": "sxxy-shelf",
+  "name": "随心一写 · 讲义显示",
+  "version": "0.1.0",
+  "minAppVersion": "1.8.0",
+  "description": "按讲义切换 PDF 原有批注。保留 PDF 原件及 PDF 直写笔迹，检查单份讲义移动后的配套文件。",
+  "author": "随心一写",
+  "isDesktopOnly": true
+}

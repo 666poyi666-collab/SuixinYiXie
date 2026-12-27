@@ -45,6 +45,78 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     private String pendingPlugin;
     private boolean foreground;
     private String vaultName="";
+    private ShelfWatch watch;
+    private boolean refreshing;
+    private long lastShelfCheck;
+    private String shelfIssue="",shelfChange="";
+    private void indexBooks(){
+        if(vault!=null&&canUpdate())watch.index(vault.tracker,this::refreshSync);
+    }
+    String shelfReport(){
+        if(tree==null)return "尚未连接讲义库";
+        if(!shelfIssue.isEmpty())return shelfIssue;
+        if(scanning||vault==null)return "正在读取本机书库";
+        ShelfTracker t=vault.tracker;
+        String time=android.text.format.DateFormat.format("HH:mm:ss",lastShelfCheck).toString();
+        String result=time+" 检查本机目录  ·  "+model.all.size()+" 份讲义";
+        if(!shelfChange.isEmpty())result+="\n"+shelfChange;
+        if(!t.failure.isEmpty())result+="\n"+t.failure;
+        else if(t.remaining>0) result+="\n正在核对移动关联，还剩 "+t.remaining+" 份";
+        if(!t.result.warnings.isEmpty())result+="\n"+t.result.warnings.size()+" 项需核对，见下方副本";
+        return result;
+    }
+    List<String> shelfAlerts(){
+        return vault==null?Collections.emptyList():vault.tracker.result.warnings;
+    }
+    boolean shelfWarning(){
+        return !shelfIssue.isEmpty()||vault!=null&&(!vault.tracker.failure.isEmpty()||!vault.tracker.result.warnings.isEmpty());
+    }
+    void inspectShelf(){
+        if(!foreground||refreshing||scanning||vault==null||!canUpdate())return;
+        refreshing=true;
+        VaultIndex base=vault;
+        Uri selected=tree;
+        scanner.execute(()->{
+            try{
+                VaultIndex next=new VaultIndex(getContentResolver(),selected);
+                List<PdfEntry> entries=next.scan();
+                boolean changed=!base.same(next);
+                StudyStore loaded=null;
+                if(changed){
+                    next.prepare(this);
+                    next.indexSubjects();
+                    loaded=new StudyStore(getContentResolver(),selected,next,getNoBackupFilesDir());
+                    loaded.load();
+                }
+                StudyStore ready=loaded;
+                runOnUiThread(()->{
+                    refreshing=false;
+                    if(base!=vault||scanning||!foreground||!canUpdate())return;
+                    boolean recovered=!shelfIssue.isEmpty();
+                    shelfIssue="";lastShelfCheck=System.currentTimeMillis();
+                    if(changed){
+                        library.rememberScroll();
+                        watch.stopIndex();previews.rescan();
+                        next.tracker.restore(prefs);next.tracker.store();
+                        model.update(entries,prefs.getAll(),next.tracker.result.aliases);
+                        vault=next;lessons=ready;checkingLessons=false;studyIssue="";study.reset();
+                        int moved=next.tracker.result.movedIds.size();
+                        shelfChange=moved==0?"目录或学习资料有更新":"已关联 "+moved+" 份移动的讲义";
+                        library.data(vaultName);
+                    }
+                    indexBooks();
+                    if(changed||recovered||syncPanel.visible())refreshSync();
+                });
+            }catch(Exception problem){
+                runOnUiThread(()->{
+                    refreshing=false;
+                    if(base!=vault||isDestroyed())return;
+                    shelfIssue="目录暂时不可读，已保留上次书库。请检查授权或等待传输完成。";
+                    refreshSync();
+                });
+            }
+        });
+    }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -54,6 +126,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         String saved=prefs.getString("treeUri",null);
         tree=saved==null?null:Uri.parse(saved);
         updater=new AppUpdates(this,tree);
+        watch=new ShelfWatch(getContentResolver(),this::inspectShelf);
         attachMonitor();
         build();
         if(tree!=null) reload();
@@ -158,6 +231,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         }
         catch(SecurityException e) { error("请重新授权讲义目录"); return; }
         tree=selected;updater.change(tree); prefs.edit().putString("treeUri",tree.toString()).apply();
+        watch.attach(tree,foreground);
         model.row=model.inset=0;
         attachMonitor();
         reload();
@@ -165,6 +239,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     @Override public void reload() {
         if(scanning || session.loading()) return;
         if(tree==null) { choose(); return; }
+        watch.stopIndex();shelfIssue="";shelfChange="";
         vault=null;lessons=null;checkingLessons=false;studyIssue=""; study.reset(); model.populated=false; scanning=true; library.scanning(); previews.rescan();
         Uri selected=tree;
         String id=DocumentsContract.getTreeDocumentId(selected);
@@ -173,8 +248,10 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
             try {
                 VaultIndex next=new VaultIndex(getContentResolver(),selected);
                 List<PdfEntry> result=next.scan();
+                next.prepare(this);
                 runOnUiThread(()->{
                     if(isDestroyed()) return;
+                    next.tracker.restore(prefs);next.tracker.store();
                     model.replace(result,prefs.getAll()); library.data(vaultName);
                     library.status("正在整理学科资料");
                 });
@@ -183,7 +260,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
                 prepared.load();
                 runOnUiThread(()->{
                     if(isDestroyed()) return;
-                    scanning=false; vault=next;lessons=prepared; library.status(result.size()+" 份讲义");
+                    scanning=false; vault=next;lessons=prepared;lastShelfCheck=System.currentTimeMillis();indexBooks(); library.status(result.size()+" 份讲义");
                     refreshSync();
                     if(pendingSubjects && !session.active() && !isFinishing()) {
                         String desired=pendingPlugin;
@@ -201,6 +278,8 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     }
     @Override public void open(PdfEntry entry) {
         if(!model.populated || session.loading() || session.active()) return;
+        if(!entry.hold.isEmpty()){error(entry.hold);return;}
+        watch.stopIndex();
         pendingSubjects=false;pendingPlugin=null;library.rememberScroll(); library.hideKeyboard(); previews.clearQueue();
         progress.setVisibility(View.VISIBLE); session.open(entry,tree);
     }
@@ -215,7 +294,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         previews.clearQueue();refreshSync();
         String id=prefs.getString("lastId","");
         model.times.put(id,prefs.getLong("at:"+id,1L));
-        switchScreen(false); library.refresh(); library.restoreScroll();
+        switchScreen(false); library.refresh(); library.restoreScroll();watch.soon();
     }
     @Override public void theme(int choice) {
         if(session.active()||session.loading())return;
@@ -256,6 +335,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         if(monitor!=null && foreground)monitor.foreground(true);
     }
     @Override public void persisted(Uri uri,String path,int page,String revision) {
+        if(vault!=null&&uri.equals(tree))vault.tracker.saved(path);
         if(monitor!=null)monitor.saved(uri,path,page,revision);
     }
     @Override public void sync(){
@@ -300,7 +380,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         int tasks=stats==null?0:stats.pending;
         int pending=monitor==null?tasks:tasks+monitor.book.pending();
         boolean unlinked=monitor!=null&&monitor.missingFolder;
-        boolean alert=!studyIssue.isEmpty()||stats!=null&&(stats.conflicts>0||stats.invalid>0)
+        boolean alert=shelfWarning()||!studyIssue.isEmpty()||stats!=null&&(stats.conflicts>0||stats.invalid>0)
                 ||monitor!=null&&!unlinked&&!monitor.issue.isEmpty()||vault!=null&&!vault.copies.isEmpty();
         boolean confirmed=monitor!=null&&monitor.issue.isEmpty()&&pending==0&&!monitor.book.records.isEmpty();
         library.syncState(alert?"待核对":pending>0?pending+" 待确认":unlinked?"未接入回执":confirmed?"电脑已收":"同步中心",
@@ -326,6 +406,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         library.rememberScroll();
         previews.clearQueue();
         if(!session.active()) progress.setVisibility(View.VISIBLE);
+        watch.stopIndex();
         session.visit(entry,tree,item);
     }
     private void back() {
@@ -333,7 +414,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         if(options.visible()){options.hide();return;}
         if(study.open) { panel.back(); return; }
         if(session.active()) session.back();
-        else if(!session.loading()) finish();
+        else if(!session.loading()&&!library.up()) finish();
     }
     // Compatibility entry for API 26–32. API 33+ uses the platform dispatcher
     // registered in onCreate, including predictive back on Android 16.
@@ -341,6 +422,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     @Override public void onBackPressed() { back(); }
     @Override protected void onResume() {
         super.onResume();foreground=true;updater.resume();
+        watch.attach(tree,true);
         if(monitor!=null)monitor.foreground(true);
     }
     @Override public void onTrimMemory(int level) {
@@ -348,11 +430,13 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         if(previews!=null&&level>=TRIM_MEMORY_RUNNING_LOW)previews.trim();
     }
     @Override protected void onPause() {
+        watch.attach(tree,false);
         updater.pause();foreground=false;if(monitor!=null)monitor.foreground(false);
         panel.pause();session.pause(); super.onPause();
     }
     @Override protected void onDestroy() {
         if(pluginWindow!=null)pluginWindow.dismiss();
+        watch.close();
         updater.close();
         if(monitor!=null)monitor.close();
         panel.detach();scanner.shutdown(); previews.close(); session.close(); super.onDestroy();
