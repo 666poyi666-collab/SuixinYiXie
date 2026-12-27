@@ -4,6 +4,8 @@ Android 平板上读 PDF、做题和写字，电脑保留 Obsidian 与自研插�
 
 **当前为 0.6.0 华为联测版。** 已覆盖安装，保留原有授权、笔迹和六科入口。默认连续上下阅读，支持惯性快滑、紧凑工具栏和保留书写工具的全屏。改进新钢笔粗细、抬笔清晰度、保存中跨页和恢复草稿。见[1,000 笔真机回归和已知限制](docs/验证/0.6.0.md)。此前的卡死尚未定位到唯一原因，仍需本人真笔确认。
 
+**电脑插件已正式更新。** AI Bridge 0.2.0 与 PDF 直写 0.5.31 已通过 [ChatGPT 四页、三入口回归](docs/验证/电脑插件-0.2.0.md)。按完整路径和物理页读取，无需切换当前页。同名时给出候选路径。第 993 题上部只查到单点，未找到可恢复的完整作答。
+
 | 你想了解什么 | 从这里开始 |
 | --- | --- |
 | 用户要什么、怎样才算做好 | [用户需求文档](docs/用户需求.md) |
@@ -23,6 +25,6 @@ Android 平板上读 PDF、做题和写字，电脑保留 Obsidian 与自研插�
 
 ## 工程入口
 
-[Android 源码](app/src/main/java/local/poyi/handnote/) · [单元测试](app/src/test/java/local/poyi/handnote/) · [电脑隔离适配](desktop/) · [文档目录](docs/README.md)
+[Android 源码](app/src/main/java/local/poyi/handnote/) · [单元测试](app/src/test/java/local/poyi/handnote/) · [电脑适配](desktop/) · [批改插件](plugin/obsidian-ai-bridge/README.md) · [文档目录](docs/README.md)
 
 独立项目位于 `桌面/开发/随心一写`。同机旧路径 `桌面/开发/s/handnote-android` 是目录联接，两边的文件修改会同时可见。Git 历史、代码、夹具和文档以本仓库为准。电脑正式插件、正式笔记库及个人试验样本各自独立。
