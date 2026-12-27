@@ -1,6 +1,12 @@
 // Build and test an isolated copy. Never writes to Obsidian or the desktop plugin project.
 const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
-const base=path.resolve(__dirname,".."), root=path.resolve(base,"../obsidian_plugins");
+const base=path.resolve(__dirname,"..");
+// Keep both the standalone project layout and the original sibling layout usable.
+const roots=process.env.HANDNOTE_PLUGINS_ROOT ? [path.resolve(process.env.HANDNOTE_PLUGINS_ROOT)]
+  : ["../s/obsidian_plugins","../obsidian_plugins"].map(p=>path.resolve(base,p));
+const root=roots.find(p=>fs.existsSync(path.join(p,"pdf-ink/src/ink-engine.js")) &&
+  fs.existsSync(path.join(p,"handnote-linked/node_modules/esbuild")));
+if(!root) throw Error("Set HANDNOTE_PLUGINS_ROOT to the local obsidian_plugins directory with pdf-ink and handnote-linked dependencies.");
 const bundle=path.join(root,"pdf-ink"), lib=path.join(root,"handnote-linked/node_modules");
 const esbuild=require(path.join(lib,"esbuild"));
 const dir=path.join(base,"build/ink-parity");

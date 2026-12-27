@@ -1,6 +1,6 @@
 # 随心一写 · 书写引擎实施计划（原评审稿）
 
-> 2026-12-27 更新：本人已确认合并开发。本文保留原评审边界，已实施内容与未验证项见[联测记录](../../README.md)。
+> 2026-12-27 更新：本人已确认合并开发。本文保留原评审边界，已实施内容与未验证项见[联测记录](../验证/0.4.0.md)。
 
 2026-12-27，基于安卓工程提交 `86ac09d`、电脑 PDF 直写插件和本机《StarNote 1.5.5 笔迹数据与书写引擎技术方案》1.0。参考方案是工程分析，不能代表官方产品规格。本次只交付计划及合成数据，不改应用、插件、仓库、已安装版本或现有笔迹。
 
@@ -35,7 +35,7 @@
 
 ## 2. 定位与接口
 
-安卓基目录 A 为 `app/src/main/java/local/poyi/handnote/`，测试基目录 T 为 `app/src/test/java/local/poyi/handnote/`。电脑端 D 为同级工程树 `../obsidian_plugins/pdf-ink/`，共享库 L 为 `../obsidian_plugins/handnote-linked/src/ink/`。
+安卓基目录 A 为 `app/src/main/java/local/poyi/handnote/`，测试基目录 T 为 `app/src/test/java/local/poyi/handnote/`。电脑端 D 为外部插件目录下的 `pdf-ink/`，共享库 L 为其中的 `handnote-linked/src/ink/`。独立目录下的查找规则见[构建与验证](../构建与验证.md)。
 
 - A/ReaderScreen.java 第 56、138 行把普通笔写成“钢笔”，A/PdfInkView.java 第 213 行把所有非荧光笔写为 ballpoint。第 130–159 行预览和回放均用恒定宽度。第 252–253 行仅比较坐标，丢失原地增压。
 - D/src/main.cjs 的 inkPixelWidth 和 brushStroke 用书写区域的像素宽度折算 zoom。A/PdfInkView.java 第 216 行只存相对缩放手势倍数。D/src/ink-engine.js 的 inkSample、penOf、retainPressurePeak 已支持页宽 1000、按笔型配置及同位置压力峰。L/stroke-builder.ts 已有稳定前段与尾部逻辑，优先复用接口，不能假定其数值等同参考公式。
