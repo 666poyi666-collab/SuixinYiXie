@@ -103,6 +103,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
                         next.tracker.restore(prefs);next.tracker.store();
                         model.update(entries,prefs.getAll(),next.tracker.result.aliases);
                         vault=next;lessons=ready;checkingLessons=false;studyIssue="";study.reset();
+                        if(monitor!=null&&!monitor.book.records.isEmpty())monitor.check();
                         int moved=next.tracker.result.movedIds.size();
                         shelfChange=moved==0?"目录或学习资料有更新":"已关联 "+moved+" 份移动的讲义";
                         library.data(vaultName);
@@ -350,6 +351,10 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         if(monitor==null){syncPanel.hide();choose();return;}
         monitor.roundTrip();checkStudies();
     }
+    void syncDetails(boolean visible){
+        if(monitor!=null)monitor.details(visible);
+        if(visible){checkStudies();refreshSync();}
+    }
     void checkSync(){
         if(monitor!=null)monitor.check();
         checkStudies();refreshSync();
@@ -375,19 +380,18 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     private void updateReaderIndicator(){
         if(reader==null||!session.active())return;
         ReceiptBook.Stamp stamp=monitor==null?null:monitor.book.records.get(session.path());
-        if(stamp!=null&&(!stamp.revision.equals(session.revision())||!"已保存".equals(session.status())))stamp=null;
+        if(stamp!=null&&(!stamp.matchesView(session.revision())||!"已保存".equals(session.status())))stamp=null;
         reader.receipt(stamp,monitor==null?"":monitor.issue);
     }
-    private void refreshSync(){
+    void refreshSync(){
         if(isDestroyed()||syncPanel==null)return;
         StudyStats stats=lessons==null?null:lessons.stats();
         int tasks=stats==null?0:stats.pending;
-        int pending=monitor==null?tasks:tasks+monitor.book.pending();
         boolean unlinked=monitor!=null&&monitor.missingFolder;
         SyncLabel label=SyncLabel.of(!shelfIssue.isEmpty(),shelfWarning(),unverifiedCopies(),
                 !studyIssue.isEmpty()||stats!=null&&(stats.conflicts>0||stats.invalid>0),
-                monitor!=null&&!unlinked&&!monitor.issue.isEmpty(),unlinked,pending,
-                monitor!=null&&!monitor.book.records.isEmpty());
+                monitor!=null&&!unlinked&&!monitor.issue.isEmpty(),unlinked,
+                monitor==null?null:monitor.book,tasks);
         library.syncState(label.text,label.alert?Ui.GOLD:label.confirmed?Ui.GREEN:Ui.SUB,label.confirmed);
         updateReaderIndicator();
         syncPanel.display(monitor,session,vault==null?Collections.emptyList():vault.copies,stats,studyIssue);

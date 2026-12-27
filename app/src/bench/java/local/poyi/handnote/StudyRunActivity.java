@@ -60,6 +60,11 @@ public final class StudyRunActivity extends Activity implements ReaderSession.Ho
         canvas=locate(screen.root);
         probe=new Handler(metrics.getLooper());probe.post(sampleDraft);
         new File(getFilesDir(),"study.csv").delete();
+        if(getIntent().getBooleanExtra("pressureProof",false)) {
+            handler.postDelayed(()->error("pressure watchdog"),15000);
+            new PressureProof(this).start();
+            return;
+        }
         if(getIntent().getBooleanExtra("coverProof",false)) {
             handler.postDelayed(()->error("shelf watchdog"),70000);
             new CoverProof(this).start();

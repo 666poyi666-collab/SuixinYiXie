@@ -38,9 +38,15 @@ function pluginSource(file, enhanced) {
       '    if (typeof bridge.renderReviewedPage !== "function") bridge.renderPage = renderPage;');
   }
   if(file===path.join(bundle,"src/pdf-review-sync.js")) {
-    const src=replace(read(file),"    for (const path of files.slice(0, 100)) {",
-      "    await replyToChecks(this, files, isReady);\n    for (const path of files.slice(0, 100)) {");
-    return 'import {replyToChecks} from '+JSON.stringify(path.join(__dirname,"tablet-check.mjs"))+';\n'+src;
+    const body=read(file);
+    const start=body.indexOf("  async confirmDesktop() {");
+    const end=body.indexOf("  recentTabletNote()",start);
+    assert.ok(start>0 && end>start);
+    const handler='  async confirmDesktop() {\n'+
+      '    const io=desktopIO(this,require("node:fs/promises"),require("node:path"));\n'+
+      '    return confirmTablet(this,io,raw=>require("node:crypto").createHash("sha256").update(raw).digest("hex"));\n  }\n\n';
+    return 'import {confirmTablet,desktopIO} from '+JSON.stringify(path.join(__dirname,"tablet-receipts.mjs"))+';\n'+
+      body.slice(0,start)+handler+body.slice(end);
   }
   if(file===path.join(bundle,"src/pdf-review.js")) {
     return replace(read(file),"const marks = await readAiMarks(plugin.app.vault.adapter, aiMarkPath(file.path, page)).catch(() => []);",
@@ -128,7 +134,7 @@ function build(entry,target,enhanced) {
   await build("pdf-review-sync.js",path.join(dir,"sync.cjs"),true);
   const manifest=JSON.parse(read(path.join(bundle,"manifest.json")));
   assert.equal(manifest.version,"0.5.30","Recheck the PDF Ink base version before adapting it");
-  fs.writeFileSync(path.join(dir,"plugin/manifest.json"),JSON.stringify({...manifest,version:"0.5.32"},null,2)+"\n");
+  fs.writeFileSync(path.join(dir,"plugin/manifest.json"),JSON.stringify({...manifest,version:"0.5.33"},null,2)+"\n");
   for(const name of ["review_render.py","HANDNOTE-LICENSE","PDF-LIB-LICENSE.md"])
     fs.copyFileSync(path.join(bundle,name),path.join(dir,"plugin",name));
 })().catch(e=>{console.error(e);process.exitCode=1;});

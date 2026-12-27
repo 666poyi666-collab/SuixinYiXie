@@ -115,6 +115,24 @@ final class PdfInkView extends View {
     private JSONArray currentPoints, beforeErase;
     private final Paint ring=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final InkEraser.Pressure pressureEraser=new InkEraser.Pressure();
+    private final PressureGesture squeeze=new PressureGesture();
+    private boolean squeezeEnabled,temporaryErase;
+    private int squeezeLevel;
+    private long squeezePosted;
+    private final Runnable squeezeCheck=()->{
+        squeezePosted=0;
+        if(squeeze.due(SystemClock.uptimeMillis()))activateEraser();
+        else schedulePressure();
+    };
+    boolean squeezeEnabled(){return squeezeEnabled;}
+    int squeezeLevel(){return squeezeLevel;}
+    void squeezeOptions(boolean enabled,int level){
+        if(writing())return;
+        squeezeEnabled=enabled;squeezeLevel=PressureGesture.level(level);
+        settings.edit().putBoolean(PressureGesture.ENABLED,enabled)
+                .putInt(PressureGesture.LEVEL,squeezeLevel).apply();
+    }
+    boolean temporaryEraser(){return temporaryErase;}
     private InkEraser.Kind eraseKind;
     private boolean usePressure,hasPreviousErase;
     private float eraseX,eraseY,eraseRadius;
@@ -294,7 +312,7 @@ final class PdfInkView extends View {
     }
     void cancelInteraction(){
         stopMotion();
-        stopHold();
+        stopHold();stopPressure();
         if(penId>=0) {
             if(erasing && beforeErase!=null)displayStrokes(activePage,beforeErase);
             penId=-1;beforeErase=currentPoints=null;contact=null;erasing=false;
@@ -346,6 +364,8 @@ final class PdfInkView extends View {
         fitWidth=settings.getBoolean("fitWidth",true);
     }
     private void readPenPreferences() {
+        squeezeEnabled=settings.getBoolean(PressureGesture.ENABLED,true);
+        squeezeLevel=PressureGesture.level(settings.getInt(PressureGesture.LEVEL,1));
         holdPen=settings.getBoolean("holdStraightPEN",true);
         holdMarker=settings.getBoolean("holdStraightMARKER",true);
         straightMarker=settings.getBoolean("straightMarker",false);
@@ -485,9 +505,9 @@ final class PdfInkView extends View {
         if(erasing&&hasPreviousErase&&!leftPaper){
             float cx=strokeX+eraseX*bitmap.getWidth()*strokeScale;
             float cy=strokeY+eraseY*bitmap.getHeight()*strokeScale;
-            ring.setStyle(Paint.Style.FILL);ring.setColor(0x1f2466df);
+            ring.setStyle(Paint.Style.FILL);ring.setColor(temporaryErase?0x30ed8d27:0x1f2466df);
             canvas.drawCircle(cx,cy,eraseRadius,ring);
-            ring.setStyle(Paint.Style.STROKE);ring.setStrokeWidth(dp(1));ring.setColor(0xe02962bf);
+            ring.setStyle(Paint.Style.STROKE);ring.setStrokeWidth(dp(1));ring.setColor(temporaryErase?0xffcd651d:0xe02962bf);
             canvas.drawCircle(cx,cy,eraseRadius,ring);
         }
         float x=strokeX,y=strokeY,scale=strokeScale;
@@ -593,15 +613,15 @@ final class PdfInkView extends View {
             if(!cancel&&(action==MotionEvent.ACTION_MOVE||finish||event.getPointerId(index)==penId)) {
                 for(int h=0;h<event.getHistorySize();h++) {
                     sample(event.getHistoricalX(pointIndex,h),event.getHistoricalY(pointIndex,h),
-                            event.getHistoricalPressure(pointIndex,h),event.getHistoricalEventTime(h),0,0);
+                            event.getHistoricalPressure(pointIndex,h),event.getHistoricalEventTime(h),0,0,false);
                 }
                 sample(event.getX(pointIndex),event.getY(pointIndex),event.getPressure(pointIndex),
                         event.getEventTime(),event.getAxisValue(MotionEvent.AXIS_TILT,pointIndex),
-                        event.getOrientation(pointIndex));
+                        event.getOrientation(pointIndex),finish);
             }
             if(cancel)cancelInteraction();
             else if(finish)finishPen(event.getEventTime());
-            else scheduleHold();
+            else {schedulePressure();scheduleHold();}
             invalidate();return true;
         }
         if(event.getPointerCount()==2) {
@@ -690,13 +710,41 @@ final class PdfInkView extends View {
             return;
         }
         selectInk(null);
+        if(tool==MotionEvent.TOOL_TYPE_STYLUS&&squeezeEnabled&&
+                (mode==Mode.PEN||mode==Mode.MARKER&&!straightMarker))
+            squeeze.begin(px,py,getResources().getDisplayMetrics().density,squeezeLevel);
         contact=new InkContact(penId,strokeStart,active.capture(flow.width()/1000,
                 bitmap.getHeight()*1000.0/bitmap.getWidth()),getResources().getDisplayMetrics().density,
                 holdStraight(),angleSnap,straightMarker);
         fountain.reset();live.rewind();currentPoints=contact.samples;
     }
 
-    private void sample(float px,float py,float pressure,long when,float tilt,float orientation) {
+    private void schedulePressure(){
+        long due=squeeze.deadline();
+        if(due==squeezePosted)return;
+        if(squeezePosted!=0)removeCallbacks(squeezeCheck);
+        squeezePosted=0;
+        if(due>0&&postDelayed(squeezeCheck,Math.max(0,due-SystemClock.uptimeMillis())))squeezePosted=due;
+    }
+    private void stopPressure(){
+        if(squeezePosted!=0)removeCallbacks(squeezeCheck);
+        squeezePosted=0;squeeze.clear();temporaryErase=false;
+    }
+    private void activateEraser(){
+        if(!writing()||contact==null||contact.figure!=null||leftPaper||readOnly||!isEnabled())return;
+        boolean preserve=squeeze.travelled();
+        float x=(squeeze.x-strokeX)/(bitmap.getWidth()*strokeScale);
+        float y=(squeeze.y-strokeY)/(bitmap.getHeight()*strokeScale);
+        stopHold();stopPressure();
+        // Keep a real lead-in as a separate preview. A stationary squeeze leaves no dot.
+        if(!preserve){contact=null;currentPoints=null;live.rewind();fountain.reset();}
+        erasing=temporaryErase=true;
+        beforeErase=strokes;hasPreviousErase=false;pressureEraser.reset();
+        eraseAt(x,y,squeeze.pressure);
+        invalidate();
+    }
+
+    private void sample(float px,float py,float pressure,long when,float tilt,float orientation,boolean up) {
         // The DOWN transform stays frozen even if another page finishes loading.
         // Once outside this sheet, never bridge a gutter on re-entry.
         if(leftPaper||when<lastSample||!Float.isFinite(px)||!Float.isFinite(py))return;
@@ -705,12 +753,17 @@ final class PdfInkView extends View {
         float y=(py-strokeY)/(bitmap.getHeight()*strokeScale);
         if(!InkGeometry.inside(x,y)) {
             leftPaper=true;
-            stopHold();
+            stopHold();stopPressure();
             if(drag==null&&(contact==null||contact.figure==null))return;
             x=(float)InkGeometry.unit(x);y=(float)InkGeometry.unit(y);
         }
         if(drag!=null){drag.at(x,y);return;}
         if(lasso!=null){lasso.add(x,y);return;}
+        if(!up&&!erasing&&contact!=null&&contact.figure==null){
+            // A historical point can arrive before its queued timeout on a busy UI.
+            if(squeeze.due(when)){activateEraser();if(!writing())return;}
+            else if(squeeze.sample(px,py,pressure,when)){activateEraser();return;}
+        }
         if(erasing){eraseAt(x,y,pressure);return;}
         if(contact==null||!contact.accept(penId,when,x,y,pressure,tilt,orientation))return;
         if(contact.figure!=null||contact.pen.fountain())return;
@@ -722,14 +775,14 @@ final class PdfInkView extends View {
     // Just one outstanding message. Movement updates a deadline in InkContact,
     // without removing/reposting to the main queue for each sampled point.
     private void scheduleHold() {
-        if(holdPosted||leftPaper||contact==null)return;
+        if(holdPosted||leftPaper||contact==null||erasing||squeeze.deadline()>0)return;
         long due=contact.holdDeadline();
         if(due>0)holdPosted=postDelayed(holdCheck,Math.max(0,due-SystemClock.uptimeMillis()));
     }
     private void checkHold() {
         holdPosted=false;
-        if(!writing()||contact==null||leftPaper||!isEnabled())return;
-        if(contact.tryHold(SystemClock.uptimeMillis()))invalidate();
+        if(!writing()||contact==null||leftPaper||!isEnabled()||erasing||squeeze.deadline()>0)return;
+        if(contact.tryHold(SystemClock.uptimeMillis())){stopPressure();invalidate();}
         else scheduleHold();
     }
     private void stopHold() {
@@ -738,7 +791,7 @@ final class PdfInkView extends View {
     }
 
     private void finishPen(long when) {
-        stopHold();
+        stopHold();stopPressure();
         penId=-1;
         InkSelection.Drag finishedDrag=drag;
         InkSelection.Lasso finishedLasso=lasso;
@@ -750,7 +803,16 @@ final class PdfInkView extends View {
         if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);
         try {
             if(previous!=null) {
-                if(previous!=strokes)callback.onPageReplaced(strokes);
+                JSONArray result=strokes;
+                if(finished!=null){
+                    JSONObject prefix=finished.finish(false,UUID.randomUUID().toString());
+                    if(prefix!=null){
+                        result=new JSONArray();
+                        for(int i=0;i<strokes.length();i++)result.put(strokes.opt(i));
+                        result.put(prefix);
+                    }
+                }
+                if(previous!=result)callback.onPageReplaced(result);
             } else if(finishedDrag!=null&&finishedDrag.selection==selection&&hasSelection()) {
                 InkSelection next=finishedDrag.finish();
                 if(next!=selection)commitEdit(next.source,next);

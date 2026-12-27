@@ -40,6 +40,7 @@ final class PracticePad implements PdfInkView.Callback {
         box=tool(bar,ic_pinbox,"常用笔盒",this::presets);
         studio=new PenStudio(u,ink,u.c.getSharedPreferences("handnote",Context.MODE_PRIVATE),box,this::controls);
         box.setOnLongClickListener(v->{studio.properties(box,-1);return true;});
+        eraser.setOnLongClickListener(v->{if(!ink.writing())studio.eraser(v);return true;});
         HorizontalScrollView tools=new HorizontalScrollView(u.c);tools.setHorizontalScrollBarEnabled(false);
         tools.setFillViewport(true);tools.addView(bar,new FrameLayout.LayoutParams(-2,-1));
         if(!run.reviewInk)u.add(view,tools,-1,43);
@@ -67,7 +68,8 @@ final class PracticePad implements PdfInkView.Callback {
     private void presets(){studio.presets(box);}
     private void choose(Mode mode){
         if(ink.writing())return;
-        if(ink.getMode()==mode&&mode!=Mode.ERASER){
+        if(ink.getMode()==mode&&mode==Mode.ERASER){studio.eraser(eraser);return;}
+        if(ink.getMode()==mode){
             studio.properties(mode==Mode.MARKER?marker:mode==Mode.LINE?line:pen,-1);return;
         }
         ink.setMode(mode);controls();

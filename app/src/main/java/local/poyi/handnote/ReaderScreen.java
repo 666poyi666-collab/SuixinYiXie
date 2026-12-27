@@ -77,7 +77,7 @@ final class ReaderScreen {
             studio.properties(v,-1);return true;
         });
         eraser.setOnLongClickListener(v->{
-            if(!ink.writing()){ink.setMode(Mode.ERASER);controls();studio.eraser(v);}
+            if(!ink.writing())studio.eraser(v);
             return true;
         });
         shape.setOnLongClickListener(v->{studio.properties(v,-1);return true;});
@@ -252,7 +252,7 @@ final class ReaderScreen {
             int pad=field.focus||compact?9:11;u.pad(item,pad,pad);
         }
         u.label(eraser,ink.eraseKind().title+" · 再点调整");
-        eraser.setTooltipText(ink.eraseKind().title+" · 长按设置压感、大小和擦除方式");
+        eraser.setTooltipText(ink.eraseKind().title+" · 长按设置压感橡皮、大小和擦除方式");
         palette.removeAllViews();weights.removeAllViews();
         PenBox.Preset style=studio.active();
         for(int value:studio.box.favorites(high,style.color)){
@@ -272,8 +272,8 @@ final class ReaderScreen {
         lastWidth=-1;top.requestLayout();
     }
     void receipt(ReceiptBook.Stamp stamp,String issue){
-        int tint=stamp==null?SUB:stamp.confirmed()?GREEN:GOLD;
-        cloud.setImageResource(stamp!=null&&stamp.confirmed()?ic_cloud_check:ic_cloud);
+        int tint=stamp==null?SUB:stamp.resolved()?GREEN:GOLD;
+        cloud.setImageResource(stamp!=null&&stamp.resolved()?ic_cloud_check:ic_cloud);
         cloud.setColorFilter(!issue.isEmpty()?GOLD:tint);
         u.label(cloud,"同步中心"+(stamp==null?"":" · "+stamp.label()));
     }

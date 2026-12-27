@@ -37,13 +37,17 @@ public class CopyReviewTest {
         assertEquals("",CopyReview.original(path+".ink.recovery-1.log"));
     }
     @Test public void noCopyCanConfirmADownload(){
-        assertEquals("同步中心",SyncLabel.of(false,false,0,false,false,false,0,false).text);
-        assertEquals("未接入回执",SyncLabel.of(false,false,0,false,false,true,3,true).text);
-        assertEquals("1 份副本待查",SyncLabel.of(false,false,1,false,false,false,0,true).text);
-        assertTrue(SyncLabel.of(false,false,0,false,false,false,0,true).confirmed);
-        assertFalse(SyncLabel.of(false,false,0,false,false,false,1,true).confirmed);
-        assertEquals("讲义待核对",SyncLabel.of(false,true,3,false,false,false,0,true).text);
-        assertEquals("回执不可读",SyncLabel.of(false,false,0,false,true,false,0,true).text);
-        assertEquals("学习记录异常",SyncLabel.of(false,false,0,true,false,false,0,true).text);
+        ReceiptBook book=new ReceiptBook();
+        assertEquals("同步中心",SyncLabel.of(false,false,0,false,false,false,book,0).text);
+        ReceiptBook.Stamp item=new ReceiptBook.Stamp("a.pdf",String.format("%032x",1),2,10);
+        book.put(item);
+        assertFalse(SyncLabel.of(false,false,0,false,false,false,book,0).confirmed);
+        item.confirmedAt=30;
+        assertTrue(SyncLabel.of(false,false,0,false,false,false,book,0).confirmed);
+        assertEquals("未接入回执",SyncLabel.of(false,false,0,false,false,true,book,3).text);
+        assertEquals("1 份副本待查",SyncLabel.of(false,false,1,false,false,false,book,0).text);
+        assertEquals("讲义待核对",SyncLabel.of(false,true,3,false,false,false,book,0).text);
+        assertEquals("回执不可读",SyncLabel.of(false,false,0,false,true,false,book,0).text);
+        assertEquals("学习记录异常",SyncLabel.of(false,false,0,true,false,false,book,0).text);
     }
 }

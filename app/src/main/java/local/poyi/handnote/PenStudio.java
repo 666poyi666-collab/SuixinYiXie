@@ -241,9 +241,32 @@ final class PenStudio {
         update.run();u.add(panel,modes,-1,44);u.gap(panel,5);u.add(panel,detail,-1,48);
         slider(panel,"大小",58,ink.eraseSize()-6,BLUE,
             n->ink.previewEraserSize(n+6),n->(n+6)+" dp",ink::storeEraserSize);
-        toggle(panel,"压感擦除 · 用力扩大范围",ink.usePressure(),
+        toggle(panel,"擦除范围随压力变化",ink.usePressure(),
             v->ink.eraserOptions(ink.eraseKind(),v,ink.eraseSize()));
-        u.add(panel,u.text("笔尖圆圈显示实际范围，关闭压感可固定大小。",12,SUB,false),-1,31);
+        u.gap(panel,5);u.divider(panel,false);u.gap(panel,4);
+        LinearLayout strength=u.row();strength.setBackground(u.shape(SOFT,12,0));
+        toggle(panel,"压感橡皮 · 书写时重压切换",ink.squeezeEnabled(),on->{
+            ink.squeezeOptions(on,ink.squeezeLevel());
+            strength.setVisibility(on?View.VISIBLE:View.GONE);
+        });
+        TextView hint=u.text("用钢笔或荧光笔时，笔尖停稳再加力。看到橙圈即可擦，抬笔继续写。",12,SUB,false);
+        hint.setMaxLines(3);hint.setLineSpacing(u.d(3),1);u.add(panel,hint,-1,-2);u.gap(panel,8);
+        String[] levels={"轻压","标准","重压"};
+        Runnable refresh=()->{
+            for(int i=0;i<strength.getChildCount();i++){
+                TextView button=(TextView)strength.getChildAt(i);
+                boolean on=i==ink.squeezeLevel();button.setSelected(on);
+                button.setTextColor(on?BLUE:SUB);u.surface(button,on?PAPER:0,9,3);
+            }
+        };
+        for(int i=0;i<levels.length;i++){
+            int level=i;
+            TextView option=u.center(levels[i],13,SUB,true);
+            u.tap(option,0,9,()->{ink.squeezeOptions(true,level);refresh.run();});
+            u.add(strength,option,0,-1);
+        }
+        refresh.run();u.add(panel,strength,-1,39);
+        strength.setVisibility(ink.squeezeEnabled()?View.VISIBLE:View.GONE);
         u.gap(panel,8);u.add(panel,u.primary("完成",menu::dismiss),-1,42);u.gap(panel,5);
         menu.show(from,359);
     }

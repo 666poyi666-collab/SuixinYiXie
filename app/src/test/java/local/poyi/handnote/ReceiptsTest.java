@@ -56,4 +56,39 @@ public class ReceiptsTest {
         assertFalse(LinkCheck.restore(c.encode()).replied());
         assertNull(LinkCheck.restore("broken"));
     }
+
+    @Test public void distinctRevisionNeedsALocalDigestAndCannotConfirmAnOldSave()throws Exception {
+        ReceiptBook b=new ReceiptBook();
+        ReceiptBook.Stamp entry=save("A.pdf",3,2800,6);b.put(entry);
+        String sha=String.format("%064x",1234),current=String.format("%032x",7);
+        JSONObject row=entry.json().put("current",current).put("sha256",sha);
+        JSONObject payload=new JSONObject().put("entries",new JSONArray()).put("observations",new JSONArray().put(row));
+        b.accept(payload.toString(),path->"unrelated");
+        assertFalse(entry.resolved());assertEquals(1,b.pending());assertEquals(1,b.different());
+        assertTrue(SyncLabel.recent(b,0).alert);
+        b.accept(payload.toString(),path->{throw new java.io.IOException();});
+        assertEquals(1,b.pending());
+        b.accept(payload.toString(),path->sha);
+        assertEquals(0,b.pending());assertEquals(1,b.aligned());assertTrue(entry.matchesView(current));
+        assertFalse(entry.matchesView(entry.revision));assertFalse(entry.confirmed());
+        assertEquals(0,new JSONObject(b.confirmations()).getJSONArray("entries").length());
+        assertEquals("已核实",SyncLabel.recent(b,0).text);
+        assertEquals("2 条待收件",SyncLabel.recent(b,2).text);
+        b.accept(receipt(entry,"received",9990));
+        assertTrue(entry.confirmed());assertFalse(entry.aligned);
+    }
+    @Test public void mismatchedAndUnverifiableObservationsNeverClearTheQueue()throws Exception {
+        ReceiptBook b=new ReceiptBook();
+        ReceiptBook.Stamp entry=save("A.pdf",3,2800,6);b.put(entry);
+        String sha=String.format("%064x",99);
+        JSONObject row=entry.json().put("current",entry.revision).put("sha256",sha);
+        JSONObject payload=new JSONObject().put("entries",new JSONArray()).put("observations",new JSONArray().put(row));
+        b.accept(payload.toString(),p->sha);
+        row.put("current",String.format("%032x",7)).put("page",9);b.accept(payload.toString(),p->sha);
+        row.put("page",3).put("savedAt",3);b.accept(payload.toString(),p->sha);
+        row.put("savedAt",2800).put("path","B.pdf");b.accept(payload.toString(),p->sha);
+        row.put("path","A.pdf").put("sha256","oops");b.accept(payload.toString(),p->"oops");
+        assertEquals(0,b.aligned());assertEquals(1,b.pending());assertEquals(0,b.different());
+        assertEquals("1 份等电脑",SyncLabel.recent(b,0).text);
+    }
 }

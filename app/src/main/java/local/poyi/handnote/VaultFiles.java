@@ -49,6 +49,32 @@ final class VaultFiles {
             return out.toString("UTF-8");
         }
     }
+    // Resolve just the requested relative sidecar within this SAF grant. Stream
+    // large files on the receipt worker, never on the reader or UI thread.
+    String inkDigest(String pdf)throws Exception{
+        if(!pdf.toLowerCase(Locale.ROOT).endsWith(".pdf")||pdf.indexOf('\\')>=0)return null;
+        Uri parent=root();
+        String[] parts=pdf.split("/",-1);
+        for(int i=0;i<parts.length;i++){
+            if(parts[i].isEmpty()||parts[i].startsWith("."))return null;
+            boolean directory=i<parts.length-1;
+            parent=child(parent,directory?parts[i]:parts[i]+".ink.json",directory);
+            if(parent==null)return null;
+        }
+        java.security.MessageDigest hash=java.security.MessageDigest.getInstance("SHA-256");
+        try(InputStream in=resolver.openInputStream(parent)){
+            if(in==null)return null;
+            byte[] block=new byte[65536];int total=0;
+            for(int n;(n=in.read(block))!=-1;){
+                total+=n;if(total>96*1024*1024)return null;
+                hash.update(block,0,n);
+            }
+            if(total==0)return null;
+        }
+        StringBuilder out=new StringBuilder(64);
+        for(byte b:hash.digest())out.append(Integer.toHexString(256+(b&255)).substring(1));
+        return out.toString();
+    }
     Uri reviewFolder(boolean create)throws IOException {
         Uri plugin=folder(".obsidian","plugins","pdf-ink");
         if(plugin==null)return null;

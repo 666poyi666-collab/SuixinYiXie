@@ -76,6 +76,8 @@ final class SettingsPanel {
                 toggle("紧凑手写栏","缩小工具栏，保留常用画笔。","compactToolbar",true);
                 break;
             case 2:
+                section("橡皮");
+                toggle("压感橡皮","笔尖停稳后加力可临时擦除，抬笔恢复。长按橡皮可调触发力度。",PressureGesture.ENABLED,true);
                 section("直线辅助");
                 toggle("钢笔停笔拉直","画完一条线，停住笔尖即可拉直。","holdStraightPEN",true);
                 toggle("荧光笔停笔拉直","","holdStraightMARKER",true);

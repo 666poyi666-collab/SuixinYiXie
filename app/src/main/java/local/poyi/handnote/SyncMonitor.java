@@ -15,7 +15,7 @@ final class SyncMonitor {
     private final String device;
     private final Runnable render;
     private final Runnable poll=()->request(null,null);
-    private boolean closed,foreground,wantPoll,busy;
+    private boolean closed,foreground,wantPoll,busy,details;
     private long generation;
     private int rounds;
     long lastCheck;
@@ -35,6 +35,10 @@ final class SyncMonitor {
     void foreground(boolean active){
         foreground=active;ui.removeCallbacks(poll);
         if(active&&!closed)check();
+    }
+    void details(boolean visible){
+        details=visible;
+        if(visible)check();
     }
     void check(){rounds=0;request(null,null);}
     void roundTrip(){
@@ -93,7 +97,7 @@ final class SyncMonitor {
                         if(check.replied())prefs.edit().putString("check",check.encode()).apply();
                     }
                     if(!next.records.isEmpty()){
-                        next.accept(files.read(files.child(folder,device+".receipt.json",false),32768));
+                        next.accept(files.read(files.child(folder,device+".receipt.json",false),32768),files::inkDigest);
                         String verified=next.confirmations();
                         if(!verified.equals(prefs.getString("verified","")))prefs.edit().putString("verified",verified).apply();
                     }
@@ -113,8 +117,15 @@ final class SyncMonitor {
                 if(!foreground)return;
                 if(wantPoll)ui.postDelayed(poll,80);
                 else if(link!=null&&link.waiting(lastCheck))ui.postDelayed(poll,2200);
-                else if((book.pending()>0||!book.records.isEmpty()&&rounds<4)&&rounds++<12)
-                    ui.postDelayed(poll,rounds<5?2000:10000);
+                else if(!book.records.isEmpty()||waitingToWrite||!issue.isEmpty()){
+                    // Late Syncthing deliveries used to be missed after the first 12 attempts.
+                    boolean waitingForPc=book.pending()>0||waitingToWrite||!issue.isEmpty();
+                    if(waitingForPc||rounds<3||details){
+                        long delay=rounds<3?2200:details?6500:rounds<10?12000:45000;
+                        rounds=Math.min(12,rounds+1);
+                        ui.postDelayed(poll,delay);
+                    }
+                }
             });
         });
     }
