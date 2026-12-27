@@ -11,6 +11,54 @@ import java.util.*;
 
 final class VaultIndex {
     final List<String> copies=new ArrayList<>();
+    private final Map<String,Uri> backupUris=new HashMap<>();
+    private final Map<String,Long> lengths=new HashMap<>();
+    final Map<String,CopyReview.Result> reviews=new HashMap<>();
+    int pendingCopies(){
+        int n=0;
+        for(String path:copies)if(!reviews.containsKey(path)||!reviews.get(path).covered())n++;
+        return n;
+    }
+    private Map<String,byte[]> readStrokes(String name,Uri uri)throws Exception{
+        long length=lengths.getOrDefault(name,-1L);
+        if(uri==null||length<=0||length>CopyReview.LIMIT)throw new IOException();
+        InputStream raw=resolver.openInputStream(uri);
+        if(raw==null)throw new IOException();
+        return CopyReview.index(new FilterInputStream(raw){
+            private long remaining=length;
+            @Override public int read(byte[] b,int off,int len)throws IOException{
+                int n=super.read(b,off,len);
+                if(n>0)remaining-=n;
+                if(remaining<0||n<0&&remaining!=0)throw new IOException();
+                return n;
+            }
+        });
+    }
+    void reviewCopies(VaultIndex previous) {
+        String last=null;
+        Map<String,byte[]> originals=null;
+        long budget=48L*1024*1024;
+        for(String copy:copies){
+            String path=CopyReview.original(copy);
+            String primary=path+".ink.json";
+            if(path.isEmpty()||!sidecars.containsKey(path)||Thread.currentThread().isInterrupted())continue;
+            if(previous!=null&&previous.tree.equals(tree)&&previous.reviews.containsKey(copy)
+                    &&Objects.equals(versions.get(copy),previous.versions.get(copy))
+                    &&Objects.equals(versions.get(primary),previous.versions.get(primary))){
+                reviews.put(copy,previous.reviews.get(copy));continue;
+            }
+            try{
+                if(!path.equals(last)){
+                    budget-=Math.max(0L,lengths.getOrDefault(primary,0L));
+                    if(budget<0)break;
+                    originals=readStrokes(primary,sidecars.get(path));last=path;
+                }
+                budget-=Math.max(0L,lengths.getOrDefault(copy,0L));
+                if(budget<0)break;
+                reviews.put(copy,CopyReview.compare(originals,readStrokes(copy,backupUris.get(copy))));
+            }catch(Exception invalid){/* Missing, large, incomplete and ambiguous files remain visible. */}
+        }
+    }
     private final Map<String,Uri> inputs=new HashMap<>();
     final SubjectCatalog subjects=new SubjectCatalog();
     final Map<String,Uri> sidecars=new HashMap<>();
@@ -98,9 +146,12 @@ final class VaultIndex {
                     if(!name.equalsIgnoreCase("node_modules") && !(prefix.equals("生物语文/插件源码/")&&!name.equals("src"))) dirs.put(id,prefix+name+"/");
                 } else if(name.endsWith(".pdf.ink.json")){
                     sidecars.put(key.substring(0,key.length()-9),DocumentsContract.buildDocumentUriUsingTree(tree,id));
+                    lengths.put(key,cursor.getLong(4));
                 } else if(name.contains(".pdf.ink.sync-conflict-") || name.contains(".pdf.ink.json.sync-conflict-") ||
                         name.contains(".pdf.ink.json.recovery-") || name.contains(".pdf.ink.json.recovered-")) {
-                    copies.add(prefix+name);
+                    copies.add(key);
+                    backupUris.put(key,DocumentsContract.buildDocumentUriUsingTree(tree,id));
+                    lengths.put(key,cursor.getLong(4));versions.put(key,id+"|"+cursor.getLong(3)+"|"+cursor.getLong(4));
                 } else if(SubjectCatalog.INPUTS.contains(prefix+name)||SubjectCatalog.note(prefix+name)) {
                     inputs.put(prefix+name,DocumentsContract.buildDocumentUriUsingTree(tree,id));
                 } else if(name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {

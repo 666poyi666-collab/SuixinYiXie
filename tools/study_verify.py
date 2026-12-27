@@ -45,7 +45,7 @@ def main():
         root = Path(temp)
         fixture, events, roundtrip = (root / n for n in ("fixture", "events", "roundtrip"))
         run(sys.executable, "-X", "utf8", "tools/study_sample.py", fixture, "--day", "2026-10-10")
-        files = [SRC / (name + ".java") for name in ("PdfEntry", "SubjectCatalog", "VaultIndex", "VaultFiles", "ShelfHistory", "ShelfTracker")]
+        files = [SRC / (name + ".java") for name in ("PdfEntry", "SubjectCatalog", "VaultIndex", "VaultFiles", "ShelfHistory", "ShelfTracker", "CopyReview")]
         files.extend(SRC.glob("Study*.java"))
         files.extend(SRC.glob("SubjectData*.java"))
         files.extend(TEST.glob("Study*Test.java"))

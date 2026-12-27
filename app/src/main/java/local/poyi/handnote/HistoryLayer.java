@@ -123,8 +123,8 @@ final class HistoryLayer {
         drawEditing(canvas,null,0,0,null,0,0);
     }
 
-    // Old ink is already baked into the bitmap. During a drag, reuse unaffected
-    // vector groups and preview only the changed geometry, in painter order.
+    // Draw over clean paper once. Reuse unaffected vector groups and preview the
+    // selected geometry in painter order, including when dragging an endpoint.
     private final Rect movedClip=new Rect();
     void drawEditing(Canvas canvas,BitSet selected,float dx,float dy,InkGeometry line,int w,int h) {
         if (!canvas.getClipBounds(clip)) return;

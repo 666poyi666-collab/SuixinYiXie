@@ -15,6 +15,7 @@ final class ScrollProof {
     private final PdfInkView view;
     private Bitmap resting;
     private double coarse;
+    private boolean holdPassed;
     ScrollProof(StudyRunActivity host){this.host=host;view=host.canvas;}
 
     static void setup(File cache)throws IOException {
@@ -95,6 +96,84 @@ final class ScrollProof {
         if(before<=coarse*1.08||after<before*.95||error>1.5||returned>1.5){
             host.error("scroll quality");return;
         }
-        host.awaitSaved(0);
+        // Check dwell in isolation before the eraser can affect the cache.
+        double clean=sharp();
+        view.setMode(PdfInkView.Mode.PEN);view.holdStraight(true);
+        host.event(0,true,.15f,.88f,.6f,0);
+        for(int i=1;i<=14;i++)host.event(2,true,.15f+i*.035f,.88f,.62f,0);
+        host.handler.postDelayed(()->{
+            if(host.paused||host.done)return;
+            double hold=sharp();
+            host.event(1,true,.64f,.88f,0,0);
+            double up=sharp();
+            if(!view.hasSelection()){host.error("independent hold failed");return;}
+            host.event(0,true,.64f,.88f,.5f,0);
+            host.event(2,true,.72f,.91f,.6f,0);
+            double edit=sharp();
+            host.event(1,true,.72f,.91f,0,0);
+            try(PrintWriter out=new PrintWriter(new File(host.getFilesDir(),"hold.csv"),"UTF-8")){
+                out.printf(Locale.US,"%.4f,%.4f,%.4f,%.4f,%.4f%n",clean,hold,up,edit,sharp());
+            }catch(IOException e){host.error(e.toString());return;}
+            holdPassed=Math.min(Math.min(hold,up),Math.min(edit,sharp()))>=clean*.98;
+            host.handler.postDelayed(this::editSharpness,2100);
+        },InkGeometry.HOLD_MS+120);
+    }
+    private double sharp(){
+        Bitmap frame=draw();
+        double value=edges(frame,96);
+        frame.recycle();return value;
+    }
+    private void editSharpness(){
+        if(host.paused||host.done)return;
+        double before=sharp();
+        view.setMode(PdfInkView.Mode.ERASER);
+        view.eraserOptions(InkEraser.Kind.WHOLE,true,24);
+        host.event(0,true,.37f,.28f,.5f,0);
+        host.event(2,true,.38f,.31f,.9f,0);
+        double erase=sharp();
+        host.event(1,true,.38f,.31f,0,0);
+        double after=sharp();
+        view.setMode(PdfInkView.Mode.PEN);
+        view.holdStraight(true);
+        host.event(0,true,.17f,.8f,.4f,0);
+        for(int i=1;i<=14;i++)host.event(2,true,.17f+i*.04f,.8f,.54f,0);
+        host.handler.postDelayed(()->{
+            if(host.paused||host.done)return;
+            double held=sharp();
+            host.event(1,true,.73f,.8f,0,0);
+            double release=sharp();
+            if(!view.hasSelection()){host.error("line hold failed");return;}
+            host.event(0,true,.73f,.8f,.6f,0);
+            host.event(2,true,.81f,.84f,.6f,0);
+            double drag=sharp();
+            host.event(1,true,.81f,.84f,0,0);
+            double done=sharp();
+            try(PrintWriter out=new PrintWriter(new File(host.getFilesDir(),"editing.csv"),"UTF-8")){
+                out.println("baseline,erasing,erased,held,lineUp,drag,dragUp");
+                for(double v:new double[]{before,erase,after,held,release,drag,done})out.printf(Locale.US,"%.4f,",v);
+            }catch(IOException e){host.error(e.toString());return;}
+            for(double value:new double[]{erase,after,held,release,drag,done})
+                if(value<before*.98){host.error("edit lost detail");return;}
+            if(!holdPassed){host.error("hold lost detail");return;}
+            view.setMode(PdfInkView.Mode.ERASER);
+            view.eraserOptions(InkEraser.Kind.SEGMENT,true,32);
+            Bitmap original=draw();
+            host.event(0,true,.43f,.76f,.12f,0);
+            host.event(2,true,.43f,.79f,.52f,0);
+            host.event(2,true,.43f,.835f,.97f,0);
+            host.event(1,true,.43f,.835f,0,0);
+            Bitmap sliced=draw();
+            host.session.undo();
+            Bitmap undone=draw();
+            host.session.redo();
+            Bitmap redone=draw();
+            double change=diff(original,sliced,0),undo=diff(original,undone,0),redo=diff(sliced,redone,0);
+            original.recycle();sliced.recycle();undone.recycle();redone.recycle();
+            try(PrintWriter out=new PrintWriter(new File(host.getFilesDir(),"cut.csv"),"UTF-8")){
+                out.printf(Locale.US,"%.6f,%.6f,%.6f%n",change,undo,redo);
+            }catch(IOException e){host.error(e.toString());return;}
+            if(change<=0||undo>.01||redo>.01){host.error("cut undo/redo");return;}
+            host.awaitSaved(0);
+        },InkGeometry.HOLD_MS+120);
     }
 }

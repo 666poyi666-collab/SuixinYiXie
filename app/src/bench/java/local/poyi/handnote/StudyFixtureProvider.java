@@ -17,6 +17,8 @@ public final class StudyFixtureProvider extends ContentProvider {
     public String getType(Uri uri){return PDF.equals(uri.getLastPathSegment())?"application/pdf":"application/json";}
     public Cursor query(Uri uri,String[] projection,String filter,String[] values,String order){
         MatrixCursor out=new MatrixCursor(projection);
+        File pdf=new File(getContext().getCacheDir(),PDF);
+        if(pdf.exists())out.addRow(new Object[]{"fixture",PDF,pdf.length(),pdf.lastModified()});
         File ink=new File(getContext().getCacheDir(),INK);
         if(ink.exists())out.addRow(new Object[]{INK,INK,ink.length(),ink.lastModified()});
         return out;

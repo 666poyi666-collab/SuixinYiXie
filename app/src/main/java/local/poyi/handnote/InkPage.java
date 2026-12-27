@@ -132,6 +132,17 @@ final class InkPage {
     static JSONArray merge(JSONArray base, JSONArray local, JSONArray remote, JSONArray writing) throws Exception {
         Map<String, JSONObject> b = index(base), l = index(local), r = index(remote);
         Map<String, JSONObject> pending = writing==null?null:index(writing);
+        // A split creates new IDs in the middle of a drawing. When the shared page is unchanged
+        // preserve local painter order (and the exact draft) instead of moving those fragments on top.
+        if(b.size()==r.size()){
+            Iterator<Map.Entry<String,JSONObject>> other=r.entrySet().iterator();
+            boolean identical=true;
+            for(Map.Entry<String,JSONObject> e:b.entrySet()){
+                Map.Entry<String,JSONObject> item=other.next();
+                if(!e.getKey().equals(item.getKey())||!same(e.getValue(),item.getValue())){identical=false;break;}
+            }
+            if(identical)return local;
+        }
         Set<String> ids = new LinkedHashSet<>(r.keySet());
         ids.addAll(l.keySet());
         JSONArray result = new JSONArray();

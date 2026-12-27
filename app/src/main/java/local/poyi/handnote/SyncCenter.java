@@ -145,6 +145,14 @@ final class SyncCenter {
         LinearLayout shelf=item(ic_folder,"书库目录",main.shelfReport(),session.active()?"回书库后更新":"检查",main.shelfWarning()?GOLD:BLUE);
         u.tap(shelf,0,10,main::inspectShelf);add(shelf);
         add(copy("这里检查的是平板本地文件。跨设备传输进度请查看 Syncthing。",SUB));
+        if(!copies.isEmpty()){
+            int unresolved=main.unverifiedCopies(),covered=copies.size()-unresolved;
+            String reason=unresolved==0?"副本笔迹都已包含在本机主文件中。原副本已保留。":
+                    "有 "+unresolved+" 份未核实或有差异，点此查看来源。";
+            LinearLayout note=item(ic_copy,"本机笔迹副本",reason,"已核对 "+covered+"/"+copies.size(),unresolved==0?SUB:GOLD);
+            u.tap(note,0,10,()->{segment=3;scroll.scrollTo(0,0);display(sync,session,copies,stats,studyIssue);});
+            add(note);
+        }
         if(!path.isEmpty()){
             ReceiptBook.Stamp record=records.records.get(path);
             boolean same=record!=null&&record.revision.equals(session.revision());
@@ -199,7 +207,19 @@ final class SyncCenter {
             }
         }else {
             for(String alert:main.shelfAlerts())add(item(ic_folder,"移动或配对",alert,"待核对",GOLD));
-            for(String f:copies)add(item(ic_copy,f.substring(f.lastIndexOf('/')+1),f,"已保留",GOLD));
+            for(String f:copies){
+                CopyReview.Result result=main.review(f);
+                String normal=CopyReview.original(f);
+                boolean covered=result!=null&&result.covered();
+                String detail=result==null?"文件缺失、过大或格式暂不可比，请保留并核对":result.detail();
+                String type=f.contains("sync-conflict-")?"冲突副本":"恢复副本";
+                LinearLayout row=item(ic_copy,normal.substring(normal.lastIndexOf('/')+1),type+" · "+detail,
+                        covered?"已包含":result==null?"未核实":"有差异",covered?SUB:GOLD);
+                u.tap(row,0,10,()->u.showDialog(new android.app.AlertDialog.Builder(u.c).setTitle(type)
+                    .setMessage(f+"\n\n"+detail+"。\n仅比较本机文件，电脑接收情况请看笔迹回执。")
+                    .setPositiveButton("关闭",null).create(),408));
+                add(row);
+            }
             if(copies.isEmpty()&&main.shelfAlerts().isEmpty()){u.gap(body,12);add(copy("上次扫描没有发现同步冲突或恢复副本。",SUB));}
         }
         u.gap(body,13);u.divider(body,false);u.gap(body,12);

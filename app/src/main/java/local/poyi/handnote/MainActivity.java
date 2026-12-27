@@ -65,6 +65,8 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         if(!t.result.warnings.isEmpty())result+="\n"+t.result.warnings.size()+" 项需核对，见下方副本";
         return result;
     }
+    CopyReview.Result review(String path){return vault==null?null:vault.reviews.get(path);}
+    int unverifiedCopies(){return vault==null?0:vault.pendingCopies();}
     List<String> shelfAlerts(){
         return vault==null?Collections.emptyList():vault.tracker.result.warnings;
     }
@@ -84,6 +86,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
                 StudyStore loaded=null;
                 if(changed){
                     next.prepare(this);
+                    next.reviewCopies(base);
                     next.indexSubjects();
                     loaded=new StudyStore(getContentResolver(),selected,next,getNoBackupFilesDir());
                     loaded.load();
@@ -255,6 +258,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
                     model.replace(result,prefs.getAll()); library.data(vaultName);
                     library.status("正在整理学科资料");
                 });
+                next.reviewCopies(null);
                 next.indexSubjects();
                 StudyStore prepared=new StudyStore(getContentResolver(),selected,next,getNoBackupFilesDir());
                 prepared.load();
@@ -380,11 +384,11 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         int tasks=stats==null?0:stats.pending;
         int pending=monitor==null?tasks:tasks+monitor.book.pending();
         boolean unlinked=monitor!=null&&monitor.missingFolder;
-        boolean alert=shelfWarning()||!studyIssue.isEmpty()||stats!=null&&(stats.conflicts>0||stats.invalid>0)
-                ||monitor!=null&&!unlinked&&!monitor.issue.isEmpty()||vault!=null&&!vault.copies.isEmpty();
-        boolean confirmed=monitor!=null&&monitor.issue.isEmpty()&&pending==0&&!monitor.book.records.isEmpty();
-        library.syncState(alert?"待核对":pending>0?pending+" 待确认":unlinked?"未接入回执":confirmed?"电脑已收":"同步中心",
-                alert||pending>0?Ui.GOLD:confirmed?Ui.GREEN:Ui.SUB,confirmed&&!alert);
+        SyncLabel label=SyncLabel.of(!shelfIssue.isEmpty(),shelfWarning(),unverifiedCopies(),
+                !studyIssue.isEmpty()||stats!=null&&(stats.conflicts>0||stats.invalid>0),
+                monitor!=null&&!unlinked&&!monitor.issue.isEmpty(),unlinked,pending,
+                monitor!=null&&!monitor.book.records.isEmpty());
+        library.syncState(label.text,label.alert?Ui.GOLD:label.confirmed?Ui.GREEN:Ui.SUB,label.confirmed);
         updateReaderIndicator();
         syncPanel.display(monitor,session,vault==null?Collections.emptyList():vault.copies,stats,studyIssue);
     }

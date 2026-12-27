@@ -121,7 +121,7 @@ final class InkSelection {
         for(int i=2;i<row.length();i++)q.put(row.get(i));
         return q;
     }
-    private static JSONObject replace(JSONObject stroke,JSONArray points,boolean copy) throws JSONException {
+    static JSONObject replace(JSONObject stroke,JSONArray points,boolean copy) throws JSONException {
         JSONObject next=new JSONObject();
         for(Iterator<String> keys=stroke.keys();keys.hasNext();) {
             String key=keys.next();

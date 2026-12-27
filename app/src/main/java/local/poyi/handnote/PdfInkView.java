@@ -28,6 +28,18 @@ final class PdfInkView extends View {
     float opacity(){return active.opacity;}
     void color(int value){setPreset(drawingMode,value,width(),opacity());}
     void width(float value){setPreset(drawingMode,color(),value,opacity());}
+    void previewWidth(float value){
+        if(writing())return;
+        active=new PenProfile(drawingMode.kind,color(),value,1,opacity());
+        profiles.put(drawingMode,active);
+    }
+    void storeWidth(){settings.edit().putFloat("width"+drawingMode,width()).apply();}
+    void previewOpacity(float value){
+        if(writing())return;
+        active=new PenProfile(drawingMode.kind,color(),width(),1,value);
+        profiles.put(drawingMode,active);
+    }
+    void storeOpacity(){settings.edit().putFloat("opacity"+drawingMode,opacity()).apply();}
     void opacity(float value){setPreset(drawingMode,color(),width(),value);}
     void setPreset(Mode tool,int color,float width,float opacity) {
         if(writing()||tool==null||tool.kind==null)return;
@@ -101,6 +113,23 @@ final class PdfInkView extends View {
     private float zoom=1f, offsetX, lastFingerX, lastFingerY;
     private boolean fingerPanning, erasing, leftPaper, readOnly, fitWidth=true;
     private JSONArray currentPoints, beforeErase;
+    private final Paint ring=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final InkEraser.Pressure pressureEraser=new InkEraser.Pressure();
+    private InkEraser.Kind eraseKind;
+    private boolean usePressure,hasPreviousErase;
+    private float eraseX,eraseY,eraseRadius;
+    private int eraseSize;
+    InkEraser.Kind eraseKind(){return eraseKind;}
+    boolean usePressure(){return usePressure;}
+    int eraseSize(){return eraseSize;}
+    void previewEraserSize(int dp){if(!writing())eraseSize=Math.max(6,Math.min(64,dp));}
+    void storeEraserSize(){settings.edit().putInt("eraseDiameter",eraseSize).apply();}
+    void eraserOptions(InkEraser.Kind tool,boolean pressure,int size){
+        if(writing())return;
+        eraseKind=tool;usePressure=pressure;eraseSize=Math.max(6,Math.min(64,size));
+        settings.edit().putString("eraserKind",tool.name()).putBoolean("erasePressure",pressure)
+                .putInt("eraseDiameter",eraseSize).apply();
+    }
     private long strokeStart;
     private int penId = -1;
     private final Path live = new Path();
@@ -297,6 +326,9 @@ final class PdfInkView extends View {
         maxVelocity=ViewConfiguration.get(context).getScaledMaximumFlingVelocity();
         labelPaint.setColor(0xff748198);labelPaint.setTextSize(dp(14));labelPaint.setTextAlign(Paint.Align.CENTER);
         settings=context.getSharedPreferences("handnote",Context.MODE_PRIVATE);
+        eraseKind=InkEraser.Kind.parse(settings.getString("eraserKind","WHOLE"));
+        usePressure=settings.getBoolean("erasePressure",true);
+        eraseSize=Math.max(6,Math.min(64,settings.getInt("eraseDiameter",22)));
         for(Mode tool:Mode.values())if(tool.kind!=null) {
             boolean marker=tool==Mode.MARKER;
             profiles.put(tool,new PenProfile(tool.kind,settings.getInt("color"+tool,marker?0xffffbf19:0xff254fc9),
@@ -449,6 +481,14 @@ final class PdfInkView extends View {
                     drawGuide(canvas,left,top,width,bottom-top);
             }
             canvas.restoreToCount(save);
+        }
+        if(erasing&&hasPreviousErase&&!leftPaper){
+            float cx=strokeX+eraseX*bitmap.getWidth()*strokeScale;
+            float cy=strokeY+eraseY*bitmap.getHeight()*strokeScale;
+            ring.setStyle(Paint.Style.FILL);ring.setColor(0x1f2466df);
+            canvas.drawCircle(cx,cy,eraseRadius,ring);
+            ring.setStyle(Paint.Style.STROKE);ring.setStrokeWidth(dp(1));ring.setColor(0xe02962bf);
+            canvas.drawCircle(cx,cy,eraseRadius,ring);
         }
         float x=strokeX,y=strokeY,scale=strokeScale;
         if(contact==null||(contact.figure==null&&currentPoints.length()==0))return;
@@ -619,7 +659,7 @@ final class PdfInkView extends View {
         erasing=mode==Mode.ERASER||tool==MotionEvent.TOOL_TYPE_ERASER;
         if(erasing) {
             selectInk(null);
-            beforeErase=strokes;
+            beforeErase=strokes;hasPreviousErase=false;pressureEraser.reset();
             return;
         }
         double w=bitmap.getWidth()*strokeScale,h=bitmap.getHeight()*strokeScale;
@@ -671,7 +711,7 @@ final class PdfInkView extends View {
         }
         if(drag!=null){drag.at(x,y);return;}
         if(lasso!=null){lasso.add(x,y);return;}
-        if(erasing){eraseAt(x,y);return;}
+        if(erasing){eraseAt(x,y,pressure);return;}
         if(contact==null||!contact.accept(penId,when,x,y,pressure,tilt,orientation))return;
         if(contact.figure!=null||contact.pen.fountain())return;
         float u=x*bitmap.getWidth(),v=y*bitmap.getHeight();
@@ -746,16 +786,22 @@ final class PdfInkView extends View {
         moved(true);
     }
 
-    private void eraseAt(float x,float y) {
-        double height=bitmap.getHeight()*1000.0/bitmap.getWidth();
-        double radius=18*1000.0/bitmap.getWidth();
-        layers.candidates(x,y,radius/1000,radius/height,hits);
-        for(int i=hits.nextSetBit(0);i>=0;i=hits.nextSetBit(i+1))
-            if(!InkGeometry.touches(strokes.optJSONObject(i),x,y,height,radius))hits.clear(i);
+    private void eraseAt(float x,float y,float pressure) {
+        if(!erasing)return;
+        float width=bitmap.getWidth()*strokeScale,height=bitmap.getHeight()*strokeScale;
+        float radius=pressureEraser.radius(dp(eraseSize),usePressure,pressure);
+        float a=hasPreviousErase?eraseX:x,b=hasPreviousErase?eraseY:y;
+        eraseX=x;eraseY=y;eraseRadius=radius;hasPreviousErase=true;
+        layers.candidates((a+x)*.5,(b+y)*.5,Math.abs(x-a)*.5+radius/width,
+                Math.abs(y-b)*.5+radius/height,hits);
         if(hits.isEmpty())return;
-        JSONArray kept=new JSONArray();
-        for(int i=0;i<strokes.length();i++)if(!hits.get(i))kept.put(strokes.opt(i));
-        displayStrokes(activePage,kept);
+        InkEraser.Sweep sweep=new InkEraser.Sweep(a,b,x,y,1000.0*height/width,1000.0*radius/width);
+        try{
+            JSONArray kept=InkEraser.apply(strokes,hits,eraseKind,sweep);
+            if(kept!=strokes)displayStrokes(activePage,kept);
+        }catch(JSONException invalid){
+            cancelInteraction();inkError();
+        }
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 }

@@ -76,6 +76,10 @@ final class ReaderScreen {
             ink.setMode(v==pen?Mode.PEN:v==marker?Mode.MARKER:Mode.LINE);
             studio.properties(v,-1);return true;
         });
+        eraser.setOnLongClickListener(v->{
+            if(!ink.writing()){ink.setMode(Mode.ERASER);controls();studio.eraser(v);}
+            return true;
+        });
         shape.setOnLongClickListener(v->{studio.properties(v,-1);return true;});
         box.setOnLongClickListener(v->{studio.properties(v,-1);return true;});
         u.gap(top,4);u.divider(top,true);u.gap(top,4);
@@ -231,7 +235,8 @@ final class ReaderScreen {
         if(ink.getMode()==mode && PenBox.ink(mode)){
             studio.properties(at(mode==Mode.PEN?pen:mode==Mode.MARKER?marker:line),-1);return;
         }
-        if(mode==ink.getMode() && (mode==Mode.LASSO||mode==Mode.ERASER))mode=Mode.PEN;
+        if(mode==ink.getMode()&&mode==Mode.ERASER){studio.eraser(at(eraser));return;}
+        if(mode==ink.getMode()&&mode==Mode.LASSO)mode=Mode.PEN;
         ink.setMode(mode);controls();
     }
     private void controls(){
@@ -246,6 +251,8 @@ final class ReaderScreen {
             u.surface(item,on?TINT:0,10,3);
             int pad=field.focus||compact?9:11;u.pad(item,pad,pad);
         }
+        u.label(eraser,ink.eraseKind().title+" · 再点调整");
+        eraser.setTooltipText(ink.eraseKind().title+" · 长按设置压感、大小和擦除方式");
         palette.removeAllViews();weights.removeAllViews();
         PenBox.Preset style=studio.active();
         for(int value:studio.box.favorites(high,style.color)){
