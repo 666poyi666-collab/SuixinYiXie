@@ -23,8 +23,11 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     private FrameLayout root;
     private ProgressBar progress;
     private final LibraryModel model=new LibraryModel();
+    private VaultIndex vault;
+    private SubjectPanel panel;
+    private final SubjectPanel.State study=new SubjectPanel.State();
     private Uri tree;
-    private boolean scanning;
+    private boolean scanning, pendingSubjects;
     private String vaultName="";
 
     @Override protected void onCreate(Bundle state) {
@@ -44,18 +47,21 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         root=new FrameLayout(this); root.setBackgroundColor(Ui.PAPER);
         if(Build.VERSION.SDK_INT>=30) getWindow().setDecorFitsSystemWindows(false);
         ui.inset(root);
+        panel=new SubjectPanel(ui,study,this::selectStudy);
         library=new LibraryScreen(ui,model,prefs,previews,this);
         reader=session.attach(ui,previews);
         root.addView(library.root,new FrameLayout.LayoutParams(-1,-1));
         root.addView(reader.root,new FrameLayout.LayoutParams(-1,-1));
+        root.addView(panel.root,new FrameLayout.LayoutParams(-1,-1));
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
         root.addView(progress,new FrameLayout.LayoutParams(-1,ui.d(5),Gravity.TOP));
         progress.setVisibility(session.loading()?View.VISIBLE:View.GONE);
-        if(scanning) library.scanning();
+        if(scanning && !model.populated) library.scanning();
         else if(model.populated) library.data(vaultName);
         switchScreen(session.active());
         setContentView(root);
+        if(study.open && vault!=null) panel.show(vault.subjects,session.path(),session.physicalPage(),false);
     }
     private void switchScreen(boolean reading) {
         library.root.setVisibility(reading?View.GONE:View.VISIBLE);
@@ -86,16 +92,24 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     @Override public void reload() {
         if(scanning || session.loading()) return;
         if(tree==null) { choose(); return; }
-        model.populated=false; scanning=true; library.scanning(); previews.clearQueue();
+        vault=null; study.reset(); model.populated=false; scanning=true; library.scanning(); previews.clearQueue();
         Uri selected=tree;
         String id=DocumentsContract.getTreeDocumentId(selected);
         vaultName=id.substring(Math.max(id.lastIndexOf('/'),id.lastIndexOf(':'))+1);
         scanner.execute(()->{
             try {
-                List<PdfEntry> result=new VaultIndex(getContentResolver(),selected).scan();
+                VaultIndex next=new VaultIndex(getContentResolver(),selected);
+                List<PdfEntry> result=next.scan();
                 runOnUiThread(()->{
                     if(isDestroyed()) return;
-                    scanning=false; model.replace(result,prefs.getAll()); library.data(vaultName);
+                    model.replace(result,prefs.getAll()); library.data(vaultName);
+                    library.status("正在整理学科资料");
+                });
+                next.indexSubjects();
+                runOnUiThread(()->{
+                    if(isDestroyed()) return;
+                    scanning=false; vault=next; library.status(result.size()+" 份讲义");
+                    if(pendingSubjects && !session.active() && !isFinishing()) {pendingSubjects=false;subjects();}
                 });
             } catch(Exception e) {
                 runOnUiThread(()->{
@@ -106,13 +120,13 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         });
     }
     @Override public void open(PdfEntry entry) {
-        if(scanning || session.loading() || session.active()) return;
-        library.rememberScroll(); library.hideKeyboard(); previews.clearQueue();
+        if(!model.populated || session.loading() || session.active()) return;
+        pendingSubjects=false; library.rememberScroll(); library.hideKeyboard(); previews.clearQueue();
         progress.setVisibility(View.VISIBLE); session.open(entry,tree);
     }
     @Override public void error(String message) {
         progress.setVisibility(View.GONE);
-        new AlertDialog.Builder(this).setTitle("HandNote").setMessage(message).setPositiveButton("知道了",null).show();
+        new AlertDialog.Builder(this).setTitle(R.string.app_name).setMessage(message).setPositiveButton("知道了",null).show();
     }
     @Override public void opened() {
         progress.setVisibility(View.GONE); switchScreen(true);
@@ -123,7 +137,39 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         model.times.put(id,prefs.getLong("at:"+id,1L));
         switchScreen(false); library.refresh(); library.restoreScroll();
     }
+    @Override public void subjects() {
+        if(scanning) {
+            pendingSubjects=!session.active();
+            Toast.makeText(this,"学科资料正在整理，请稍候",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if(session.loading() || session.writing()) return;
+        if(vault==null) { choose(); return; }
+        library.hideKeyboard();
+        panel.show(vault.subjects,session.path(),session.physicalPage(),true);
+    }
+    private void selectStudy(SubjectCatalog.Item item) {
+        if(session.loading()||session.writing()||vault==null) return;
+        if(!item.text.isEmpty()) { panel.read(item.title,item.text); return; }
+        if(SubjectCatalog.note(item.path)) {
+            VaultIndex from=vault;
+            scanner.execute(()->{
+                try {
+                    StudyNote note=new StudyNote(from.text(item.path,512*1024),item.title,item.kind.equals("错题"));
+                    runOnUiThread(()->{if(!isDestroyed() && study.open && from==vault) panel.read(note.title,note.prompt,note.answer);});
+                } catch(Exception e) { runOnUiThread(()->{if(!isDestroyed()) error(e.getMessage());}); }
+            });
+            return;
+        }
+        PdfEntry entry=vault.subjects.resolve(item.path);
+        if(entry==null) { error("讲义未同步或路径重复\n"+item.path); return; }
+        library.rememberScroll();
+        panel.hide(); previews.clearQueue();
+        if(!session.active()) progress.setVisibility(View.VISIBLE);
+        session.visit(entry,tree,item);
+    }
     private void back() {
+        if(study.open) { panel.hide(); return; }
         if(session.active()) session.back();
         else if(!session.loading()) finish();
     }

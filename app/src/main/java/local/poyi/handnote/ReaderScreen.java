@@ -11,7 +11,7 @@ import static local.poyi.handnote.R.drawable.*;
 
 final class ReaderScreen {
     interface Actions {
-        void back(); void jump(int index); void undo(); void redo(); void save();
+        void subjects(); void back(); void jump(int index); void undo(); void redo(); void save();
     }
     final LinearLayout root;
     private final LinearLayout top, tools, panel, palette;
@@ -37,7 +37,7 @@ final class ReaderScreen {
 
     ReaderScreen(Ui u, PdfInkView ink, SharedPreferences prefs, Previews previews, Actions actions) {
         this.u=u; this.ink=ink; this.actions=actions; this.previews=previews; this.prefs=prefs;
-        compact=u.width<1000;
+        compact=u.width<1020;
         expanded=prefs.getBoolean("panel"+compact,!compact);
         root=u.col(); root.setBackgroundColor(PAPER);
         top=u.row(); u.pad(top,10,0); u.add(root,top,-1,compact?53:66);
@@ -45,7 +45,8 @@ final class ReaderScreen {
         panelToggle=u.button(ic_panel,"缩略图",()->{
             expanded=!expanded; prefs.edit().putBoolean("panel"+compact,expanded).apply(); layout();
         });
-        u.add(top,panelToggle,42,42); u.gap(top,10);
+        u.add(top,panelToggle,42,42);
+        u.add(top,u.button(ic_grid,"本页学科",actions::subjects),40,42); u.gap(top,4);
         title=u.text("",15,TEXT,true);
         title.setOnClickListener(v->{ if(book!=null) Toast.makeText(u.c,book.path,Toast.LENGTH_LONG).show(); });
         u.add(top,title,0,-1);
@@ -53,8 +54,8 @@ final class ReaderScreen {
         undo=u.button(ic_undo,"撤销",actions::undo); redo=u.button(ic_redo,"重做",actions::redo);
         u.add(tools,undo,42,42); u.add(tools,redo,42,42);
         u.gap(tools,7); u.divider(tools,true); u.gap(tools,9);
-        pen=u.button(ic_pen,"钢笔",()->select(PdfInkView.Mode.PEN));
-        marker=u.button(ic_marker,"荧光笔",()->select(PdfInkView.Mode.MARKER));
+        pen=u.button(ic_pen,PenProfile.Kind.FOUNTAIN.name,()->select(PdfInkView.Mode.PEN));
+        marker=u.button(ic_marker,PenProfile.Kind.HIGHLIGHTER.name,()->select(PdfInkView.Mode.MARKER));
         eraser=u.button(ic_erase,"整笔橡皮",()->select(PdfInkView.Mode.ERASER));
         for(ImageView b:new ImageView[]{pen,marker,eraser}) u.add(tools,b,44,44);
         u.gap(tools,12); u.divider(tools,true); u.gap(tools,10);
@@ -102,7 +103,7 @@ final class ReaderScreen {
         ink.setMode(mode); controls();
     }
     private void controls() {
-        boolean high=ink.getMode()==PdfInkView.Mode.MARKER;
+        boolean high=ink.markerSelected();
         boolean erase=ink.getMode()==PdfInkView.Mode.ERASER;
         for(ImageView item:new ImageView[]{pen,marker,eraser}) {
             boolean active=item==(erase?eraser:high?marker:pen);
@@ -131,11 +132,11 @@ final class ReaderScreen {
     }
     private void chooseWidth() {
         if(ink.writing()) return;
-        boolean high=ink.getMode()==PdfInkView.Mode.MARKER;
+        boolean high=ink.markerSelected();
         float[] widths=high?new float[]{7,10,14,18,24}:new float[]{0.8f,1.2f,1.5f,2,2.5f,3.5f,5};
         PopupMenu p=new PopupMenu(u.c,weight);
         for(int i=0;i<widths.length;i++)
-            p.getMenu().add(0,i,i,(high?"荧光笔  ":"钢笔  ")+widths[i]);
+            p.getMenu().add(0,i,i,ink.penName()+"  "+widths[i]);
         p.setOnMenuItemClickListener(item->{ink.width(widths[item.getItemId()]); controls(); return true;});
         p.show();
     }

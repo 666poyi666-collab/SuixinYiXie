@@ -5,10 +5,49 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
-import java.io.IOException;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class VaultIndex {
+    private final Map<String,Uri> inputs=new HashMap<>();
+    final SubjectCatalog subjects=new SubjectCatalog();
+
+    String text(String path,int limit) throws IOException {
+        Uri address=inputs.get(path);
+        if(address==null) throw new IOException("资料尚未同步");
+        try(InputStream in=resolver.openInputStream(address)) {
+            if(in==null) throw new IOException("无法读取资料");
+            ByteArrayOutputStream data=new ByteArrayOutputStream();
+            byte[] buffer=new byte[32768]; int n;
+            while((n=in.read(buffer))!=-1) {
+                if(data.size()+n>limit) throw new IOException("资料过大，请在电脑端打开");
+                data.write(buffer,0,n);
+            }
+            return data.toString("UTF-8");
+        }
+    }
+    void indexSubjects() {
+        subjects.documents(result);
+        for(String path:SubjectCatalog.INPUTS) if(inputs.containsKey(path)) {
+            try { subjects.read(path,text(path,8*1024*1024)); }
+            catch(Exception e) { subjects.errors.add(path); }
+        }
+        for(String path:new TreeSet<>(inputs.keySet())) if(SubjectCatalog.note(path)) {
+            StudyNote header=null;
+            if(path.startsWith("数学/错题/")) {
+                try(InputStream in=resolver.openInputStream(inputs.get(path))) {
+                    if(in!=null) {
+                        InputStreamReader reader=new InputStreamReader(in,StandardCharsets.UTF_8);
+                        char[] head=new char[2048]; int n=reader.read(head);
+                        if(n>0)header=new StudyNote(new String(head,0,n),path.substring(path.lastIndexOf('/')+1,path.length()-3),true);
+                    }
+                } catch(IOException|SecurityException ignored) { /* Keep the filename for offline entries. */ }
+            }
+            subjects.noteEntry(path,header);
+        }
+    }
+
     private final ContentResolver resolver;
     private final Uri tree;
     private final Set<String> seen = new HashSet<>();
@@ -31,7 +70,9 @@ final class VaultIndex {
                 String id=cursor.getString(0), name=cursor.getString(1);
                 if(name==null || name.startsWith(".")) continue;
                 if(Document.MIME_TYPE_DIR.equals(cursor.getString(2))) {
-                    if(!name.equalsIgnoreCase("node_modules")) dirs.put(id,prefix+name+"/");
+                    if(!name.equalsIgnoreCase("node_modules") && !(prefix.equals("生物语文/插件源码/")&&!name.equals("src"))) dirs.put(id,prefix+name+"/");
+                } else if(SubjectCatalog.INPUTS.contains(prefix+name)||SubjectCatalog.note(prefix+name)) {
+                    inputs.put(prefix+name,DocumentsContract.buildDocumentUriUsingTree(tree,id));
                 } else if(name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
                     result.add(new PdfEntry(name,id,parent,
                             DocumentsContract.buildDocumentUriUsingTree(tree,id),prefix+name,cursor.getLong(3)));

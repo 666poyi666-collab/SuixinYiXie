@@ -11,7 +11,7 @@ import static local.poyi.handnote.Ui.*;
 import static local.poyi.handnote.R.drawable.*;
 
 final class LibraryScreen {
-    interface Actions { void choose(); void reload(); void open(PdfEntry book); }
+    interface Actions { void subjects(); void choose(); void reload(); void open(PdfEntry book); }
     final LinearLayout root;
     private final Ui u;
     private final Actions actions;
@@ -41,7 +41,7 @@ final class LibraryScreen {
         u.add(root,rail,side,-1);
         LinearLayout brand=u.row(); u.pad(brand,wide?21:16,0);
         u.add(brand,u.icon(mark,0,0),40,40);
-        if(wide) { u.gap(brand,10); u.add(brand,u.text("HandNote",21,TEXT,true),0,-1); }
+        if(wide) { u.gap(brand,10); u.add(brand,u.text(u.c.getString(R.string.app_name),21,TEXT,true),0,-1); }
         u.add(rail,brand,-1,88);
         ScrollView scroll=new ScrollView(u.c); scroll.setVerticalScrollBarEnabled(false);
         nav=u.col(); u.pad(nav,wide?12:9,0); scroll.addView(nav);
@@ -138,6 +138,7 @@ final class LibraryScreen {
         u.gap(empty,60);
     }
 
+    void status(String label){activity.setText(label);}
     void scanning() { activity.setText("正在扫描"); empty("正在整理讲义","正在读取文件夹和 PDF 列表",null,null); }
     void problem(String error) { empty("暂时无法载入",error,"重新选择仓库",actions::choose); }
     void data(String name) {
@@ -169,7 +170,16 @@ final class LibraryScreen {
         int favorites=model.stars.size(), read=model.times.size();
         navItem("@recent","最近阅读",ic_clock,read,SUB);
         navItem("@stars","星标讲义",ic_star,favorites,SUB);
-        u.gap(nav,20);
+        LinearLayout study=u.row(); u.pad(study,wide?13:15,0);
+        study.setGravity(Gravity.CENTER);
+        u.add(study,u.icon(ic_grid,BLUE,0),22,22);
+        if(wide) {
+            u.gap(study,12); u.add(study,u.text("学科中心",15,BLUE,true),0,-1);
+            u.add(study,u.icon(ic_right,BLUE,0),16,16);
+        }
+        study.setContentDescription("学科中心"); study.setTooltipText("学科中心");
+        u.tap(study,PAPER,12,actions::subjects); u.add(nav,study,-1,46);
+        u.gap(nav,12);
         if(wide) {
             TextView foldersTitle=u.text("文件夹",12,FAINT,true); u.pad(foldersTitle,14,0);
             u.add(nav,foldersTitle,-1,36);

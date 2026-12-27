@@ -10,6 +10,7 @@ import org.json.*;
 /** Owns one open document and its save queue across window changes. */
 final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
     interface Host {
+        void subjects();
         void opened();
         void library();
         void error(String message);
@@ -44,31 +45,58 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         return screen;
     }
     boolean active() { return document!=null; }
-    boolean loading() { return busy; }
+    boolean loading() { return busy || afterSave!=null; }
+    private Uri tree;
+    private final java.util.ArrayDeque<Location> previous=new java.util.ArrayDeque<>();
+    private static final class Location {
+        final PdfEntry book; final int page; final float[] viewport;
+        Location(PdfEntry entry,int page,float[] viewport){this.book=entry;this.page=page;this.viewport=viewport;}
+    }
+    String path(){return document==null?"":document.path;}
+    int physicalPage(){return currentPage+1;}
+    boolean writing(){return inkView.writing();}
+    @Override public void subjects(){host.subjects();}
     void open(PdfEntry entry,Uri tree) {
         if(busy || active()) return;
-        store=new InkStore(app,tree,entry.parentId,entry.name);
-        load(entry,prefs.getInt("page:"+entry.id,0),true);
+        this.tree=tree;
+        load(entry,prefs.getInt("page:"+entry.id,0),null,null,false);
+    }
+    void visit(PdfEntry entry,Uri vault,SubjectCatalog.Item target) {
+        if(busy || writing() || afterSave!=null) return;
+        if(dirty) {leaveAfterSave(()->visit(entry,vault,target));return;}
+        tree=vault;
+        int page=target.page==0?prefs.getInt("page:"+entry.id,0):target.page-1;
+        load(entry,page,target,null,active());
     }
     @Override public void jump(int index) {
-        if(document==null || index<0 || index>=pageCount || busy || inkView.writing()) return;
-        if(dirty) { leaveAfterSave(()->jump(index)); return; }
-        load(document,index,false);
+        if(document==null || index<0 || index>=pageCount || busy || writing()) return;
+        if(dirty) {leaveAfterSave(()->jump(index)); return;}
+        load(document,index,null,null,false);
     }
-    private void load(PdfEntry entry,int requested,boolean opening) {
+    private void load(PdfEntry entry,int requested,SubjectCatalog.Item target,Location restore,boolean remember) {
         busy=true; inkView.setEnabled(false);
+        Location origin=remember?new Location(document,currentPage,inkView.viewport()):null;
+        boolean opening=document==null, switching=document!=entry;
         showStatus("正在载入页面");
-        InkStore target=store;
+        InkStore next=switching?new InkStore(app,tree,entry.parentId,entry.name):store;
         io.execute(()->{
+            PdfBook candidate=null;
             try {
-                if(opening) book=new PdfBook(app.getContentResolver(),entry);
-                int count=book.count;
+                candidate=switching?new PdfBook(app.getContentResolver(),entry):book;
+                int count=candidate.count;
+                if(target!=null && target.page>count) throw new java.io.IOException("题卡页码超出当前讲义，请检查版本");
                 int index=Math.max(0,Math.min(count-1,requested));
-                InkStore.Page loaded=target.load(index+1);
-                Bitmap bitmap=book.render(index,0);
+                InkStore.Page loaded=next.load(index+1);
+                Bitmap bitmap=candidate.render(index,0);
+                if(switching) { closeBook(); book=candidate; }
                 mainHandler.post(()->{
                     if(destroyed) return;
-                    currentPage=index; pageCount=count; document=entry;
+                    if(origin!=null) {
+                        previous.push(origin);
+                        if(previous.size()>16) previous.removeLast();
+                    }
+                    if(restore!=null) previous.pop();
+                    currentPage=index; pageCount=count; document=entry; store=next;
                     edits=loaded; dirty=loaded.strokes!=loaded.base;
                     busy=false; undo.clear(); redo.clear(); buttons();
                     inkView.setPage(bitmap,edits.strokes,index+1,count);
@@ -78,9 +106,11 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
                             .putLong("at:"+entry.id,System.currentTimeMillis()).putString("lastId",entry.id).apply();
                     showStatus(dirty?"本机草稿":"已载入");
                     if(opening) host.opened();
+                    if(restore!=null) inkView.restore(restore.viewport);
+                    else if(target!=null && target.page>0) inkView.locate(target.y);
                 });
             } catch(Exception e) {
-                if(opening) closeBook();
+                if(switching && candidate!=null) candidate.close();
                 mainHandler.post(()->{
                     if(destroyed) return;
                     busy=false; inkView.setEnabled(true);
@@ -91,8 +121,12 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         });
     }
     @Override public void back() {
-        if(busy || inkView.writing() || screen.exitFocus()) return;
+        if(busy || writing() || screen.exitFocus()) return;
         if(dirty) { leaveAfterSave(this::back); return; }
+        if(!previous.isEmpty()) {
+            Location place=previous.peek();
+            load(place.book,place.page,null,place,false); return;
+        }
         document=null; edits=null; store=null; undo.clear(); redo.clear();
         inkView.setPage(null,null,0,0);
         io.execute(this::closeBook); host.library();
