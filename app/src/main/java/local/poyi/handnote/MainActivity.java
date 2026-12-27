@@ -11,17 +11,21 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.pdf.PdfRenderer;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.text.InputType;
+import android.text.TextUtils;
+import android.graphics.Typeface;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
-import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -48,7 +52,7 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** 原生 PDF + 手写验证原型。生产仓库仍由 Obsidian 插件负责全部业务逻辑。 */
+/** 平板原生 PDF + 手写验证原型。生产仓库仍由 Obsidian 插件负责全部业务逻辑。 */
 public final class MainActivity extends Activity {
     private static final int PICK_TREE = 1001;
     private static final int MAX_PROTOTYPE_SIDECAR_CHARS = 32 * 1024 * 1024;
@@ -58,11 +62,17 @@ public final class MainActivity extends Activity {
     private final Set<String> visitedDirectories = new HashSet<>();
 
     private FrameLayout body;
+    private LinearLayout libraryPanel;
     private ListView pdfList;
     private TextView status;
+    private TextView appName;
+    private TextView documentTitle;
+    private LinearLayout pageControls;
+    private LinearLayout bottomTools;
     private EditText pageField;
-    private Button penButton;
-    private Button eraserButton;
+    private TextView pageTotal;
+    private TextView penButton;
+    private TextView eraserButton;
     private PdfInkView inkView;
 
     private Uri treeUri;
@@ -99,83 +109,196 @@ public final class MainActivity extends Activity {
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(28, 30, 36));
+        root.setBackgroundColor(Color.rgb(245, 246, 250));
 
-        LinearLayout toolbar = new LinearLayout(this);
-        toolbar.setOrientation(LinearLayout.HORIZONTAL);
-        toolbar.setPadding(dp(6), dp(4), dp(6), dp(4));
-        toolbar.setBackgroundColor(Color.rgb(39, 42, 50));
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(dp(10), dp(8), dp(10), dp(8));
+        topBar.setBackgroundColor(Color.WHITE);
 
-        Button vault = toolButton("仓库");
-        vault.setOnClickListener(v -> chooseVault());
-        toolbar.addView(vault, new LinearLayout.LayoutParams(dp(58), dp(42)));
-        Button previous = toolButton("‹");
-        previous.setOnClickListener(v -> changePage(-1));
-        toolbar.addView(previous, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        TextView libraryButton = iconButton("⌂", v -> showLibrary());
+        topBar.addView(libraryButton, new LinearLayout.LayoutParams(dp(40), dp(40)));
+
+        LinearLayout titleBlock = new LinearLayout(this);
+        titleBlock.setOrientation(LinearLayout.VERTICAL);
+        titleBlock.setGravity(Gravity.CENTER_VERTICAL);
+        titleBlock.setPadding(dp(10), 0, dp(8), 0);
+        appName = label("HANDNOTE", 11, Color.rgb(99, 108, 132));
+        appName.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        documentTitle = label("选择一本讲义开始", 16, Color.rgb(31, 36, 51));
+        documentTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        titleBlock.addView(appName, new LinearLayout.LayoutParams(-1, dp(18)));
+        titleBlock.addView(documentTitle, new LinearLayout.LayoutParams(-1, dp(26)));
+        topBar.addView(titleBlock, new LinearLayout.LayoutParams(0, -1, 1f));
+
+        pageControls = new LinearLayout(this);
+        pageControls.setGravity(Gravity.CENTER_VERTICAL);
+        pageControls.setVisibility(View.GONE);
+        pageControls.addView(iconButton("‹", v -> changePage(-1)), new LinearLayout.LayoutParams(dp(30), dp(34)));
         pageField = new EditText(this);
-        pageField.setTextColor(Color.WHITE);
+        pageField.setTextColor(Color.rgb(31, 36, 51));
+        pageField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        pageField.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        pageField.setBackground(roundRect(Color.rgb(245, 246, 250), dp(12), Color.TRANSPARENT, 0));
+        pageField.setPadding(0, 0, 0, 0);
         pageField.setSingleLine(true);
         pageField.setInputType(InputType.TYPE_CLASS_NUMBER);
         pageField.setText("1");
-        pageField.setGravity(17);
+        pageField.setGravity(Gravity.CENTER);
         pageField.setSelectAllOnFocus(true);
         pageField.setOnEditorActionListener((v, actionId, event) -> { goToPage(); return true; });
-        toolbar.addView(pageField, new LinearLayout.LayoutParams(dp(55), dp(42)));
-        Button next = toolButton("›");
-        next.setOnClickListener(v -> changePage(1));
-        toolbar.addView(next, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        pageControls.addView(pageField, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        pageTotal = label("/ —", 13, Color.rgb(99, 108, 132));
+        pageControls.addView(pageTotal, new LinearLayout.LayoutParams(dp(40), dp(34)));
+        pageControls.addView(iconButton("›", v -> changePage(1)), new LinearLayout.LayoutParams(dp(30), dp(34)));
+        topBar.addView(pageControls, new LinearLayout.LayoutParams(dp(140), -1));
 
-        penButton = toolButton("笔");
-        penButton.setOnClickListener(v -> { inkView.setMode(PdfInkView.Mode.PEN); updateModeButtons(); });
-        toolbar.addView(penButton, new LinearLayout.LayoutParams(dp(48), dp(42)));
-        eraserButton = toolButton("擦");
-        eraserButton.setOnClickListener(v -> { inkView.setMode(PdfInkView.Mode.ERASER); updateModeButtons(); });
-        toolbar.addView(eraserButton, new LinearLayout.LayoutParams(dp(48), dp(42)));
-        Button save = toolButton("保存");
-        save.setOnClickListener(v -> { if (dirty) enqueueSave(); else showStatus("已保存"); });
-        toolbar.addView(save, new LinearLayout.LayoutParams(dp(58), dp(42)));
-        status = new TextView(this);
-        status.setTextColor(Color.rgb(205, 211, 224));
-        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        status.setGravity(16);
-        status.setMaxLines(2);
-        toolbar.addView(status, new LinearLayout.LayoutParams(0, dp(42), 1f));
-        root.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(50)));
+        status = label("未打开", 12, Color.rgb(54, 128, 94));
+        status.setGravity(Gravity.CENTER);
+        status.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        status.setPadding(dp(6), 0, dp(6), 0);
+        status.setBackground(roundRect(Color.rgb(235, 248, 239), dp(16), Color.TRANSPARENT, 0));
+        topBar.addView(status, new LinearLayout.LayoutParams(dp(72), dp(32)));
+        root.addView(topBar, new LinearLayout.LayoutParams(-1, dp(72)));
 
         body = new FrameLayout(this);
+        libraryPanel = new LinearLayout(this);
+        boolean wideLibrary = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        libraryPanel.setOrientation(wideLibrary ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        libraryPanel.setPadding(dp(22), dp(20), dp(22), dp(18));
+        libraryPanel.setBackgroundColor(Color.rgb(245, 246, 250));
+
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setPadding(dp(24), dp(22), dp(24), dp(20));
+        hero.setBackground(roundRect(Color.rgb(236, 239, 255), dp(22), Color.TRANSPARENT, 0));
+        TextView heroEyebrow = label("学习讲义", 12, Color.rgb(83, 109, 255));
+        heroEyebrow.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        TextView heroTitle = label("把笔写在真正的页面上", 24, Color.rgb(31, 36, 51));
+        heroTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        TextView heroHint = label("电脑用 Obsidian，平板专心手写。", 14, Color.rgb(80, 88, 112));
+        heroHint.setPadding(0, dp(6), 0, dp(16));
+        TextView chooseButton = actionButton("选择 Obsidian 仓库", true);
+        chooseButton.setOnClickListener(v -> chooseVault());
+        hero.addView(heroEyebrow, new LinearLayout.LayoutParams(-1, dp(20)));
+        hero.addView(heroTitle, new LinearLayout.LayoutParams(-1, dp(34)));
+        hero.addView(heroHint, new LinearLayout.LayoutParams(-1, dp(40)));
+        hero.addView(chooseButton, new LinearLayout.LayoutParams(dp(176), dp(42)));
+        TextView libraryHeading = label("你的讲义", 18, Color.rgb(31, 36, 51));
+        libraryHeading.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        libraryHeading.setPadding(dp(4), dp(12), 0, dp(10));
+
         pdfList = new ListView(this);
-        pdfList.setBackgroundColor(Color.rgb(248, 248, 250));
+        pdfList.setBackgroundColor(Color.TRANSPARENT);
+        pdfList.setDivider(null);
+        pdfList.setPadding(0, 0, 0, dp(20));
         pdfList.setOnItemClickListener((parent, view, position, id) -> openPdf(pdfs.get(position)));
-        body.addView(pdfList, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout listArea = new FrameLayout(this);
+        listArea.addView(pdfList, new FrameLayout.LayoutParams(-1, -1));
+        TextView emptyLibrary = label("连接仓库后，你的 PDF 会出现在这里", 14, Color.rgb(121, 128, 150));
+        emptyLibrary.setGravity(Gravity.CENTER);
+        listArea.addView(emptyLibrary, new FrameLayout.LayoutParams(-1, -1));
+        pdfList.setEmptyView(emptyLibrary);
+        if (wideLibrary) {
+            libraryPanel.addView(hero, new LinearLayout.LayoutParams(0, -1, 0.58f));
+            LinearLayout documentsColumn = new LinearLayout(this);
+            documentsColumn.setOrientation(LinearLayout.VERTICAL);
+            documentsColumn.setPadding(dp(20), 0, 0, 0);
+            documentsColumn.addView(libraryHeading, new LinearLayout.LayoutParams(-1, dp(48)));
+            documentsColumn.addView(listArea, new LinearLayout.LayoutParams(-1, 0, 1f));
+            libraryPanel.addView(documentsColumn, new LinearLayout.LayoutParams(0, -1, 0.42f));
+        } else {
+            libraryPanel.addView(hero, new LinearLayout.LayoutParams(-1, dp(198)));
+            libraryPanel.addView(libraryHeading, new LinearLayout.LayoutParams(-1, dp(54)));
+            libraryPanel.addView(listArea, new LinearLayout.LayoutParams(-1, 0, 1f));
+        }
+        body.addView(libraryPanel, new FrameLayout.LayoutParams(-1, -1));
+
         inkView = new PdfInkView(this, new PdfInkView.Callback() {
             @Override public void onStrokeCommitted(JSONObject stroke) { addStroke(stroke); }
             @Override public void onPageReplaced(JSONArray strokes) { replacePage(strokes); }
         });
         inkView.setVisibility(View.GONE);
         body.addView(inkView, new FrameLayout.LayoutParams(-1, -1));
+
+        bottomTools = new LinearLayout(this);
+        bottomTools.setOrientation(LinearLayout.HORIZONTAL);
+        bottomTools.setGravity(Gravity.CENTER);
+        bottomTools.setPadding(dp(8), dp(6), dp(8), dp(6));
+        bottomTools.setBackground(roundRect(Color.WHITE, dp(22), Color.rgb(228, 231, 240), dp(1)));
+        bottomTools.setVisibility(View.GONE);
+        penButton = toolItem("✎\n笔");
+        penButton.setOnClickListener(v -> { inkView.setMode(PdfInkView.Mode.PEN); updateModeButtons(); });
+        bottomTools.addView(penButton, new LinearLayout.LayoutParams(dp(72), dp(52)));
+        eraserButton = toolItem("⌫\n擦除");
+        eraserButton.setOnClickListener(v -> { inkView.setMode(PdfInkView.Mode.ERASER); updateModeButtons(); });
+        bottomTools.addView(eraserButton, new LinearLayout.LayoutParams(dp(72), dp(52)));
+        TextView save = toolItem("✓\n保存");
+        save.setOnClickListener(v -> { if (dirty) enqueueSave(); else showStatus("已保存"); });
+        bottomTools.addView(save, new LinearLayout.LayoutParams(dp(72), dp(52)));
+        FrameLayout.LayoutParams toolsLayout = new FrameLayout.LayoutParams(dp(240), dp(68), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        toolsLayout.bottomMargin = dp(18);
+        body.addView(bottomTools, toolsLayout);
         root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
         updateModeButtons();
     }
 
-    private Button toolButton(String text) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        b.setTextColor(Color.WHITE);
-        b.setAllCaps(false);
-        b.setPadding(0, 0, 0, 0);
-        return b;
+    private TextView label(String text, int size, int color) {
+        TextView view = new TextView(this);
+        view.setText(text); view.setTextSize(TypedValue.COMPLEX_UNIT_SP, size); view.setTextColor(color);
+        view.setGravity(Gravity.CENTER_VERTICAL); view.setMaxLines(1); view.setEllipsize(TextUtils.TruncateAt.END); return view;
+    }
+
+    private TextView iconButton(String text, View.OnClickListener listener) {
+        TextView view = label(text, 26, Color.rgb(54, 62, 84));
+        view.setGravity(Gravity.CENTER); view.setBackground(roundRect(Color.rgb(245, 246, 250), dp(14), Color.TRANSPARENT, 0));
+        view.setOnClickListener(listener); return view;
+    }
+
+    private TextView actionButton(String text, boolean primary) {
+        TextView view = label(text, 13, primary ? Color.WHITE : Color.rgb(54, 62, 84));
+        view.setGravity(Gravity.CENTER); view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        view.setBackground(roundRect(primary ? Color.rgb(83, 109, 255) : Color.WHITE, dp(14), Color.TRANSPARENT, 0));
+        return view;
+    }
+
+    private TextView toolItem(String text) {
+        TextView view = label(text, 12, Color.rgb(73, 80, 102));
+        view.setGravity(Gravity.CENTER); view.setMaxLines(2); view.setEllipsize(null); view.setLineSpacing(0, 0.9f);
+        view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        view.setBackground(roundRect(Color.TRANSPARENT, dp(16), Color.TRANSPARENT, 0));
+        return view;
+    }
+
+    private GradientDrawable roundRect(int fill, int radius, int stroke, int strokeWidth) {
+        GradientDrawable drawable = new GradientDrawable(); drawable.setColor(fill); drawable.setCornerRadius(radius);
+        if (strokeWidth > 0) drawable.setStroke(strokeWidth, stroke); return drawable;
     }
 
     private void updateModeButtons() {
         if (inkView == null) return;
         boolean pen = inkView.getMode() == PdfInkView.Mode.PEN;
-        penButton.setTextColor(pen ? Color.rgb(120, 190, 255) : Color.WHITE);
-        eraserButton.setTextColor(pen ? Color.WHITE : Color.rgb(255, 170, 160));
+        penButton.setTextColor(pen ? Color.rgb(66, 86, 220) : Color.rgb(73, 80, 102));
+        eraserButton.setTextColor(pen ? Color.rgb(73, 80, 102) : Color.rgb(210, 83, 83));
+        penButton.setBackground(roundRect(pen ? Color.rgb(235, 239, 255) : Color.TRANSPARENT, dp(16), Color.TRANSPARENT, 0));
+        eraserButton.setBackground(roundRect(pen ? Color.TRANSPARENT : Color.rgb(255, 239, 239), dp(16), Color.TRANSPARENT, 0));
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    private void showLibrary() {
+        if (dirty) enqueueSave();
+        inkView.setVisibility(View.GONE);
+        bottomTools.setVisibility(View.GONE);
+        pageControls.setVisibility(View.GONE);
+        libraryPanel.setVisibility(View.VISIBLE);
+        appName.setVisibility(View.VISIBLE);
+        documentTitle.setText("选择一本讲义开始");
+        documentTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        showStatus(treeUri == null ? "未连接" : "书库");
+    }
 
     private void chooseVault() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
@@ -204,9 +327,7 @@ public final class MainActivity extends Activity {
                 scanDirectory(DocumentsContract.getTreeDocumentId(treeUri), "", 0);
                 Collections.sort(pdfs, (a, b) -> a.path.compareToIgnoreCase(b.path));
                 mainHandler.post(() -> {
-                    ArrayList<String> names = new ArrayList<>();
-                    for (PdfEntry entry : pdfs) names.add(entry.path);
-                    pdfList.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, names));
+                    pdfList.setAdapter(new PdfAdapter());
                     showStatus("找到 " + pdfs.size() + " 个 PDF，选择要打开的文件");
                 });
             } catch (Exception e) { mainHandler.post(() -> showStatus("扫描失败：" + shortError(e))); }
@@ -286,9 +407,15 @@ public final class MainActivity extends Activity {
                 mainHandler.post(() -> {
                     inkView.setPage(bitmap, strokes, targetPage + 1, pageCount);
                     pageField.setText(String.valueOf(targetPage + 1));
-                    pdfList.setVisibility(View.GONE);
+                    pageTotal.setText("/ " + pageCount);
+                    appName.setVisibility(View.GONE);
+                    documentTitle.setText(currentPdfName == null ? "正在阅读" : currentPdfName);
+                    documentTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                    pageControls.setVisibility(View.VISIBLE);
+                    libraryPanel.setVisibility(View.GONE);
                     inkView.setVisibility(View.VISIBLE);
-                    showStatus((currentPdfName == null ? "PDF" : currentPdfName) + "  ·  第 " + (targetPage + 1) + "/" + pageCount + " 页");
+                    bottomTools.setVisibility(View.VISIBLE);
+                    showStatus(dirty ? "未保存" : "已保存");
                 });
             } catch (Exception e) { mainHandler.post(() -> showStatus("渲染失败：" + shortError(e))); }
         });
@@ -509,7 +636,22 @@ public final class MainActivity extends Activity {
         renderer = null; pdfDescriptor = null;
     }
 
-    private void showStatus(String value) { if (status != null) status.setText(value); }
+    private void showStatus(String value) {
+        if (status == null) return;
+        String display = value;
+        int color = Color.rgb(54, 128, 94);
+        int fill = Color.rgb(235, 248, 239);
+        if (value.startsWith("正在扫描")) display = "扫描中";
+        else if (value.startsWith("找到")) display = "已连接";
+        else if (value.startsWith("正在打开") || value.startsWith("渲染")) display = "打开中";
+        else if (value.startsWith("保存中") || value.startsWith("正在保存")) { display = "保存中"; color = Color.rgb(173, 112, 34); fill = Color.rgb(255, 246, 224); }
+        else if (value.contains("失败") || value.contains("无法") || value.contains("超过")) { display = "需要处理"; color = Color.rgb(190, 69, 69); fill = Color.rgb(255, 238, 238); }
+        else if (value.startsWith("先选择") || value.equals("未连接")) { display = "未连接"; color = Color.rgb(126, 91, 35); fill = Color.rgb(255, 247, 228); }
+        status.setText(display);
+        status.setTextColor(color);
+        status.setBackground(roundRect(fill, dp(16), Color.TRANSPARENT, 0));
+        status.setContentDescription(value);
+    }
     private String shortError(Exception error) {
         String text = error.getMessage();
         return text == null || text.isEmpty() ? error.getClass().getSimpleName() : text;
@@ -526,6 +668,47 @@ public final class MainActivity extends Activity {
             this.name = name; this.id = id; this.parentId = parentId; this.uri = uri; this.path = path;
         }
     }
+
+    private final class PdfAdapter extends BaseAdapter {
+        @Override public int getCount() { return pdfs.size(); }
+        @Override public Object getItem(int position) { return pdfs.get(position); }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override public View getView(int position, View convertView, android.view.ViewGroup parent) {
+            PdfEntry entry = pdfs.get(position);
+            FrameLayout outer = new FrameLayout(MainActivity.this);
+            outer.setPadding(0, dp(5), 0, dp(5));
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(14), dp(10), dp(14), dp(10));
+            row.setBackground(roundRect(Color.WHITE, dp(18), Color.rgb(232, 234, 242), dp(1)));
+
+            TextView badge = label("PDF", 11, Color.rgb(83, 109, 255));
+            badge.setGravity(Gravity.CENTER);
+            badge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            badge.setBackground(roundRect(Color.rgb(236, 239, 255), dp(11), Color.TRANSPARENT, 0));
+            row.addView(badge, new LinearLayout.LayoutParams(dp(48), dp(42)));
+
+            LinearLayout text = new LinearLayout(MainActivity.this);
+            text.setOrientation(LinearLayout.VERTICAL);
+            text.setGravity(Gravity.CENTER_VERTICAL);
+            text.setPadding(dp(12), 0, dp(6), 0);
+            TextView title = label(entry.name, 14, Color.rgb(31, 36, 51));
+            title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            TextView path = label(entry.path, 11, Color.rgb(121, 128, 150));
+            text.addView(title, new LinearLayout.LayoutParams(-1, dp(23)));
+            text.addView(path, new LinearLayout.LayoutParams(-1, dp(19)));
+            row.addView(text, new LinearLayout.LayoutParams(0, -1, 1f));
+
+            TextView arrow = label("›", 24, Color.rgb(151, 158, 178));
+            arrow.setGravity(Gravity.CENTER);
+            row.addView(arrow, new LinearLayout.LayoutParams(dp(32), -1));
+            outer.addView(row, new FrameLayout.LayoutParams(-1, -1));
+            return outer;
+        }
+    }
+
     private static final class SaveResult {
         final JSONObject root; final String hash; final boolean merged;
         SaveResult(JSONObject root, String hash, boolean merged) { this.root = root; this.hash = hash; this.merged = merged; }
