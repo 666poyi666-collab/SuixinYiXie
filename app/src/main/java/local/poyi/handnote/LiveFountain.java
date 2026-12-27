@@ -1,25 +1,50 @@
 package local.poyi.handnote;
 
+import android.annotation.TargetApi;
 import android.graphics.Canvas;
-import android.graphics.Bitmap;
-import android.graphics.RectF;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RenderNode;
+import android.os.Build;
 import java.util.ArrayList;
 import org.json.JSONArray;
 
 /** UI-thread preview for a single opaque fountain contact in bitmap coordinates. */
 final class LiveFountain {
     private static final int CHUNK_POINTS = 48;
-    private static final int MAX_PIXELS = 2_000_000;
-    private static final class Block {
-        final Path path=new Path();
-        final RectF bounds=new RectF();
-        Bitmap frozen;
+
+    // A sealed block stays vector at every scale. In particular, never allocate,
+    // rasterize and upload a filtered bitmap on the input thread at a block boundary.
+    private static class Block {
+        final Path path;
+        Block(Path path) { this.path = path; }
+        void draw(Canvas canvas, Paint paint) { canvas.drawPath(path, paint); }
     }
-    private final Paint pixels=new Paint(Paint.FILTER_BITMAP_FLAG);
-    private int usedPixels, baked;
-    private float resolution;
+
+    @TargetApi(29)
+    private static final class RecordedBlock extends Block {
+        private final RenderNode node = new RenderNode("Fountain");
+        private int color;
+        RecordedBlock(Path path, int w, int h) {
+            super(path);
+            node.setPosition(0, 0, w, h);
+            node.setClipToBounds(false);
+        }
+        @Override void draw(Canvas canvas, Paint paint) {
+            if (!canvas.isHardwareAccelerated()) {
+                super.draw(canvas, paint);
+                return;
+            }
+            if (!node.hasDisplayList() || color != paint.getColor()) {
+                Canvas recording = node.beginRecording();
+                try { recording.drawPath(path, paint); }
+                finally { node.endRecording(); }
+                color = paint.getColor();
+            }
+            canvas.drawRenderNode(node);
+        }
+    }
+
     private final ArrayList<Block> prefix = new ArrayList<>();
     private final Path tail = new Path();
     private InkPainter openChunk, tailPainter;
@@ -32,26 +57,25 @@ final class LiveFountain {
         source = null;
         stroke = null;
         parsed = emitted = 0;
-        prefix.clear(); usedPixels=baked=0;
+        prefix.clear();
         openChunk = tailPainter = null;
         tail.rewind();
     }
 
-    // InkContact only appends to its array. A replacement, truncation or coordinate
-    // change invalidates the cache. A Canvas pan or zoom leaves it untouched.
+    // InkContact only appends. A different array, truncation, pen width or page
+    // geometry invalidates the cache. The Canvas already applies viewScale.
     void draw(Canvas canvas, Paint paint, JSONArray currentPoints, double width,
               int bitmapWidth, int bitmapHeight, float viewScale) {
         if (currentPoints == null || currentPoints.length() == 0 || bitmapWidth <= 0 || bitmapHeight <= 0) {
             reset();
             return;
         }
-        if (!Double.isFinite(width) || width <= 0 || width > 1000) width = 1.5;
+        width = InkV3Adapter.penWidth(width);
         int count = currentPoints.length();
         if (source != currentPoints || count < parsed || this.width != width
                 || this.bitmapWidth != bitmapWidth || this.bitmapHeight != bitmapHeight) {
             reset();
             source = currentPoints;
-            resolution=Math.max(1f,Math.min(5f,viewScale));
             this.width = width;
             this.bitmapWidth = bitmapWidth;
             this.bitmapHeight = bitmapHeight;
@@ -60,56 +84,40 @@ final class LiveFountain {
             stroke = new IncrementalStroke(FountainV2.Config.pen(width));
             tailPainter = new InkPainter(tail, scale);
         }
-        if (parsed < count) {
-            // Match InkV3Adapter.build, including its fallback time on malformed rows.
-            for (int i = parsed; i < count; i++) {
-                JSONArray p = source.optJSONArray(i);
-                if (p == null) continue;
-                stroke.append(new FountainV2.Sample(p.optDouble(0) * 1000, p.optDouble(1) * pageHeight,
-                        p.optDouble(2, .6), p.optLong(3, i * 8L)));
+        // A late frame can contain a large input backlog. Compact between batches
+        // instead of growing six geometry arrays to the length of the whole contact.
+        while (parsed < count) {
+            int end = parsed + Math.min(count - parsed, 2 * CHUNK_POINTS);
+            while (parsed < end) {
+                FountainV2.Sample point = InkV3Adapter.sample(source, parsed++, pageHeight);
+                if (point != null) stroke.append(point);
             }
-            parsed = count;
-            if (stroke.update(false)) updatePaths();
+            // Show the exact contour that lifting the pen right now would commit.
+            if (stroke.update(true)) updatePaths(canvas);
         }
-        // Only seal fully stable blocks. Cache bounded local patches at contact resolution.
-        while(baked<emitted/CHUNK_POINTS) {
-            Block b=prefix.get(baked++);
-            b.path.computeBounds(b.bounds,true);
-            float f=resolution;
-            b.bounds.inset(-2/f,-2/f);
-            int w=(int)Math.ceil(b.bounds.width()*f),h=(int)Math.ceil(b.bounds.height()*f);
-            if(w<1||h<1||w>3072||h>3072||w*h>220000||usedPixels+w*h>MAX_PIXELS)continue;
-            try {
-                Bitmap patch=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
-                b.bounds.right=b.bounds.left+w/f;b.bounds.bottom=b.bounds.top+h/f;
-                Canvas target=new Canvas(patch);
-                target.scale(f,f);target.translate(-b.bounds.left,-b.bounds.top);
-                target.drawPath(b.path,paint);
-                b.frozen=patch; usedPixels+=w*h; b.path.reset();
-            } catch(OutOfMemoryError ignored) { usedPixels=MAX_PIXELS; }
-        }
-        for(int i=0;i<prefix.size();i++) {
-            Block b=prefix.get(i);
-            if(b.frozen!=null)canvas.drawBitmap(b.frozen,null,b.bounds,pixels);
-            else canvas.drawPath(b.path,paint);
-        }
+        for (int i = 0; i < prefix.size(); i++) prefix.get(i).draw(canvas, paint);
         if (!tail.isEmpty()) canvas.drawPath(tail, paint);
     }
 
-    private void updatePaths() {
+    private void updatePaths(Canvas canvas) {
         int stable = stroke.stableCount();
         while (emitted < stable) {
             int offset = emitted % CHUNK_POINTS;
-            if (offset == 0) {
-                Block part = new Block();
-                prefix.add(part);
-                openChunk = new InkPainter(part.path, scale);
-            }
+            if (offset == 0) openChunk = new InkPainter(new Path(), scale);
             int end = Math.min(stable, emitted + CHUNK_POINTS - offset);
             stroke.draw(openChunk, emitted, end);
             emitted = end;
+            if (end % CHUNK_POINTS == 0) {
+                Path path = openChunk.path;
+                prefix.add(Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated()
+                        ? new RecordedBlock(path, bitmapWidth, bitmapHeight) : new Block(path));
+                openChunk = null;
+            }
         }
-        tail.rewind();
+        // Draw the still-open block and tip as one winding fill. The antialias
+        // boundary no longer slides by one point every time a new sample arrives.
+        if (openChunk == null) tail.rewind();
+        else tail.set(openChunk.path);
         stroke.draw(tailPainter, emitted, stroke.size());
         stroke.releaseRenderedPrefix();
     }

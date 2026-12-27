@@ -20,6 +20,8 @@ final class SubjectPanel {
     }
     final FrameLayout root;
     private final LinearLayout tabs,filters;
+    private final HorizontalScrollView strip;
+    private final ImageView clear;
     private final EditText search;
     private final TextView summary;
     private final ListView list;
@@ -32,21 +34,40 @@ final class SubjectPanel {
     private boolean binding;
     SubjectPanel(Ui ui,State s,Consumer<SubjectCatalog.Item> select) {
         u=ui; state=s;
-        root=new FrameLayout(u.c); root.setBackgroundColor(0x470d1635); root.setOnClickListener(v->hide());
+        root=new FrameLayout(u.c); root.setBackgroundColor(0x360d1635); root.setOnClickListener(v->hide());
         root.setVisibility(View.GONE);
-        LinearLayout sheet=u.col(); sheet.setClickable(true); sheet.setBackgroundColor(PAPER); u.pad(sheet,20,0);
-        root.addView(sheet,new FrameLayout.LayoutParams(u.d(Math.min(482,u.width-40)),-1,Gravity.START));
+        TextView footer=u.text("浏览和打开题目不会修改学习进度",12,SUB,false);
+        LinearLayout sheet=new LinearLayout(u.c) {
+            @Override protected void onMeasure(int w,int h) {
+                // Leave room for search results when a landscape keyboard is visible.
+                int height=MeasureSpec.getSize(h);
+                footer.setVisibility(height<u.d(400)?GONE:VISIBLE);
+                tabs.setVisibility(height<u.d(310)?GONE:VISIBLE);
+                strip.setVisibility(height<u.d(260)?GONE:VISIBLE);
+                summary.setVisibility(height<u.d(210)?GONE:VISIBLE);
+                super.onMeasure(w,h);
+            }
+        };
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setClickable(true); sheet.setBackgroundColor(PAPER); u.pad(sheet,14,0);
+        root.addView(sheet,new FrameLayout.LayoutParams(u.d(Math.min(404,u.width-24)),-1,Gravity.START));
         LinearLayout header=u.row();
-        u.add(header,u.text("学科中心",23,TEXT,true),0,-1);
-        u.add(header,u.button(ic_close,"收起学科中心",this::hide),44,44); u.add(sheet,header,-1,72);
-        tabs=u.row(); u.add(sheet,tabs,-1,44); u.gap(sheet,18);
-        LinearLayout find=u.row(); u.pad(find,10,0); find.setBackground(u.shape(SOFT,12,0));
-        u.add(find,u.icon(ic_search,SUB,0),20,20); u.gap(find,10);
+        u.add(header,u.icon(ic_subject,BLUE,0),21,21); u.gap(header,8);
+        u.add(header,u.text("学科中心",18,TEXT,true),0,-1);
+        u.add(header,u.button(ic_close,"收起学科中心",this::hide),44,44); u.add(sheet,header,-1,54);
+        tabs=u.row(); tabs.setBackground(u.shape(SOFT,10,0));
+        u.add(sheet,tabs,-1,44); u.gap(sheet,8);
+        LinearLayout find=u.row(); find.setPadding(u.d(11),0,u.d(2),0); find.setBackground(u.shape(SOFT,10,0));
+        u.add(find,u.icon(ic_search,SUB,0),18,18); u.gap(find,8);
         search=new EditText(u.c); search.setSingleLine(); search.setPadding(0,0,0,0);
-        search.setTextSize(15); search.setHint("搜索题号、篇目或讲义"); search.setBackground(null);
+        search.setTextSize(14); search.setHint("搜索题号、篇目或讲义"); search.setBackground(null);
+        search.setTextColor(TEXT); search.setHintTextColor(FAINT);
+        clear=u.button(ic_close,"清除关键词",()->search.setText(""));
+        clear.setVisibility(View.GONE); u.pad(clear,12,12);
         search.setImeOptions(EditorInfo.IME_ACTION_SEARCH); search.setOnEditorActionListener((v,i,e)->{keyboard();return true;});
         search.addTextChangedListener(new TextWatcher(){
             public void afterTextChanged(Editable e) {
+                clear.setVisibility(e.length()==0?View.GONE:View.VISIBLE);
                 if(binding) return;
                 state.query=e.toString(); state.position=0;
                 if(state.kind.equals("本页")&&!state.query.trim().isEmpty()) {state.kind="全部";buildTabs();}
@@ -55,16 +76,15 @@ final class SubjectPanel {
             public void beforeTextChanged(CharSequence s,int a,int b,int c){}
             public void onTextChanged(CharSequence s,int a,int b,int c){}
         });
-        u.add(find,search,0,-1); u.add(find,u.button(ic_close,"清除关键词",()->search.setText("")),40,40);
-        u.add(sheet,find,-1,46); u.gap(sheet,12);
-        HorizontalScrollView strip=new HorizontalScrollView(u.c); strip.setHorizontalScrollBarEnabled(false);
-        filters=u.row(); strip.addView(filters); u.add(sheet,strip,-1,42);
-        summary=u.text("",13,SUB,false); u.add(sheet,summary,-1,36); u.divider(sheet,false);
+        u.add(find,search,0,-1); u.add(find,clear,44,44);
+        u.add(sheet,find,-1,44); u.gap(sheet,5);
+        strip=new HorizontalScrollView(u.c); strip.setHorizontalScrollBarEnabled(false);
+        filters=u.row(); strip.addView(filters); u.add(sheet,strip,-1,44);
+        summary=u.text("",12,SUB,false); u.add(sheet,summary,-1,30); u.divider(sheet,false);
         list=new ListView(u.c); list.setDivider(null);
         list.setOnItemClickListener((p,v,i,id)->{state.position=list.getFirstVisiblePosition(); keyboard(); select.accept(items.get(i));});
         u.add(sheet,list,-1,0);
-        TextView footer=u.text("仅浏览学科资料，打开题目不会修改学习进度",12,SUB,false);
-        u.add(sheet,footer,-1,40);
+        u.add(sheet,footer,-1,32);
         sheet.setFocusableInTouchMode(true);
     }
     private void keyboard() {
@@ -92,9 +112,9 @@ final class SubjectPanel {
     void read(String title,String text) { read(title,text,""); }
     void read(String title,String text,String answer) {
         ScrollView scroll=new ScrollView(u.c);
-        TextView body=u.text(text.trim().isEmpty()?"暂无正文":text,17,TEXT,false);
-        body.setMaxLines(Integer.MAX_VALUE); body.setEllipsize(null); body.setLineSpacing(u.d(5),1.14f);
-        body.setTextIsSelectable(true); u.pad(body,24,16); scroll.addView(body);
+        TextView body=u.text(text.trim().isEmpty()?"暂无正文":text,16,TEXT,false);
+        body.setMaxLines(Integer.MAX_VALUE); body.setEllipsize(null); body.setLineSpacing(u.d(4),1.1f);
+        body.setTextIsSelectable(true); u.pad(body,18,12); scroll.addView(body);
         boolean math=(text+answer).contains("\\(")||(text+answer).contains("\\[")||(text+answer).contains("$");
         MathCard renderer=null;
         if(math) {
@@ -102,14 +122,20 @@ final class SubjectPanel {
             catch(RuntimeException ignored) {renderer=null;}
         }
         MathCard card=renderer;
-        View content=scroll;
-        if(card!=null) {
-            FrameLayout area=new FrameLayout(u.c);
-            int room=u.c.getResources().getConfiguration().screenHeightDp;
-            area.addView(card.view(),new FrameLayout.LayoutParams(-1,u.d(Math.max(120,Math.min(600,room-230)))));
-            content=area;
-        }
-        AlertDialog.Builder builder=new AlertDialog.Builder(u.c).setTitle(title).setView(content).setPositiveButton("返回",null);
+        FrameLayout content=new FrameLayout(u.c) {
+            @Override protected void onMeasure(int w,int h) {
+                int room=getResources().getConfiguration().screenHeightDp;
+                int max=u.d(Math.max(96,Math.min(510,room-190)));
+                if(MeasureSpec.getMode(h)!=MeasureSpec.UNSPECIFIED) max=Math.min(max,MeasureSpec.getSize(h));
+                super.onMeasure(w,MeasureSpec.makeMeasureSpec(max,MeasureSpec.AT_MOST));
+            }
+        };
+        if(card!=null) card.view().setMinimumHeight(u.d(96));
+        content.addView(card==null?scroll:card.view(),new FrameLayout.LayoutParams(-1,-2));
+        TextView heading=u.text(title,17,TEXT,true);
+        heading.setMaxLines(2); heading.setPadding(u.d(18),u.d(18),u.d(18),u.d(6));
+        AlertDialog.Builder builder=new AlertDialog.Builder(u.c).setCustomTitle(heading)
+                .setView(content).setPositiveButton("返回",null);
         if(!answer.isEmpty())builder.setNeutralButton("查看答案与解析",null);
         AlertDialog dialog=builder.create();
         if(card!=null) dialog.setOnDismissListener(v->card.close());
@@ -124,18 +150,18 @@ final class SubjectPanel {
                 scroll.scrollTo(0,0);
             });
         });
-        dialog.show();
+        u.showDialog(dialog,card==null?528:584);
     }
     private void buildTabs() {
         tabs.removeAllViews(); filters.removeAllViews();
         for(String subject:SubjectCatalog.SUBJECTS){
             boolean selected=state.subject.equals(subject);
-            TextView b=u.text(subject,16,selected?PAPER:TEXT,true); b.setGravity(Gravity.CENTER);
-            u.tap(b,selected?BLUE:0,11,()->{
+            TextView b=u.text(subject,14,selected?PAPER:SUB,true); b.setGravity(Gravity.CENTER);
+            u.tap(b,selected?BLUE:0,8,()->{
                 keyboard();state.subject=subject;state.kind="全部";state.position=0;
                 binding=true;search.setText("");state.query="";binding=false; buildTabs();refresh();
             });
-            u.add(tabs,b,0,42);
+            u.surface(b,selected?BLUE:0,8,3); b.setSelected(selected); u.add(tabs,b,0,44);
         }
         Set<String> kinds=new LinkedHashSet<>();
         kinds.add("全部");
@@ -144,13 +170,17 @@ final class SubjectPanel {
         if(!kinds.contains(state.kind)) state.kind="全部";
         for(String kind:kinds) {
             boolean selected=state.kind.equals(kind);
-            TextView b=u.text(kind,14,selected?BLUE:SUB,true); b.setGravity(Gravity.CENTER); u.pad(b,14,0);
-            u.tap(b,selected?TINT:SOFT,10,()->{
+            TextView b=u.text(kind,13,selected?BLUE:SUB,selected); b.setGravity(Gravity.CENTER);
+            u.tap(b,selected?TINT:0,9,()->{
                 state.kind=kind;state.position=0;keyboard();
                 if(kind.equals("本页")) {binding=true;search.setText("");state.query="";binding=false;}
                 buildTabs();refresh();
             });
-            u.add(filters,b,-2,36); u.gap(filters,7);
+            u.surface(b,selected?TINT:0,8,4); u.pad(b,12,0); b.setSelected(selected);
+            u.add(filters,b,-2,44);
+            if(selected) strip.post(()->{
+                if(b.getParent()==filters) strip.scrollTo(Math.max(0,b.getLeft()-(strip.getWidth()-b.getWidth())/2),0);
+            });
         }
     }
     private void refresh() {
@@ -170,17 +200,17 @@ final class SubjectPanel {
             SubjectCatalog.Item e=items.get(i);
             LinearLayout line=(LinearLayout)recycled;
             if(line==null){
-                line=u.row();u.pad(line,0,8);
+                line=u.row();u.pad(line,0,5);
                 TextView kind=u.text("",12,BLUE,true);kind.setGravity(Gravity.CENTER);
-                u.add(line,kind,58,37);u.gap(line,12);
+                u.add(line,kind,56,32);u.gap(line,10);
                 LinearLayout labels=u.col();
-                u.add(labels,u.text("",15,TEXT,true),-1,27);u.add(labels,u.text("",12,SUB,false),-1,23);
-                u.add(line,labels,0,52);u.add(line,u.icon(ic_right,FAINT,0),17,17);
+                u.add(labels,u.text("",14,TEXT,true),-1,24);u.add(labels,u.text("",12,SUB,false),-1,21);
+                u.add(line,labels,0,45);u.add(line,u.icon(ic_right,FAINT,0),16,16);
             }
             boolean offline=e.page>0 && data.resolve(e.path)==null;
             TextView kind=(TextView)line.getChildAt(0);
             kind.setText(offline?"待同步":e.kind);kind.setTextColor(offline?SUB:BLUE);
-            kind.setBackground(u.shape(offline?SOFT:TINT,9,0));
+            kind.setBackground(u.shape(offline?SOFT:TINT,7,0));
             LinearLayout labels=(LinearLayout)line.getChildAt(2);
             ((TextView)labels.getChildAt(0)).setText(e.title);
             ((TextView)labels.getChildAt(1)).setText(e.detail);

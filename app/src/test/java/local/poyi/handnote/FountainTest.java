@@ -146,6 +146,17 @@ public class FountainTest {
                 assertTrue(InkV3Adapter.fountain(ink)); results.put(export(ink,1400));
             }
         }
+        // Capture using the actual pressure filter rather than only replaying old v3 rows.
+        PenProfile pen=new PenProfile(PenProfile.Kind.FOUNTAIN,0xff254fc9,1.5f,1);
+        for(int n:new int[]{1,22,48,96,215,513}) {
+            double h=1414.1;
+            InkContact contact=new InkContact(3,100,pen.capture(2.4,h));
+            for(int i=0;i<n;i++){
+                double x=.1+i*.00105, y=.2+.0021*Math.sin(i*.33);
+                assertTrue(contact.accept(3,100+4L*i,x,y,i%17==2?.16:.63+.22*Math.cos(i*.22),.25,0));
+            }
+            results.put(export(new JSONObject(contact.finish(false,"conditioned-"+n).toString()),h));
+        }
         Path output=Paths.get("../build/ink-parity/input.json");
         Files.createDirectories(output.getParent());Files.write(output,results.toString().getBytes("UTF-8"));
     }

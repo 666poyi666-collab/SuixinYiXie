@@ -19,9 +19,10 @@ final class PdfBook implements AutoCloseable {
     }
     Bitmap render(int index, int previewWidth) throws IOException {
         try(PdfRenderer.Page page=renderer.openPage(index)) {
-            int w=previewWidth>0 ? previewWidth : Math.min(2600,Math.max(1700,page.getWidth()*3));
+            int w=previewWidth>0 ? previewWidth : Math.min(1920,Math.max(1536,page.getWidth()*3));
+            if(previewWidth==0)w=Math.min(w,(int)Math.sqrt(4750000.0*page.getWidth()/page.getHeight()));
             int h=Math.max(1,Math.round(w*(float)page.getHeight()/page.getWidth()));
-            if((long)w*h>(previewWidth>0?1200000:12000000)) throw new IOException("页面尺寸过大");
+            if(w<1||(long)w*h>(previewWidth>0?1200000:12000000)) throw new IOException("页面尺寸过大");
             Bitmap b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
             b.eraseColor(Color.WHITE);
             page.render(b,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
@@ -36,9 +37,7 @@ final class PdfBook implements AutoCloseable {
             Rect clip=new Rect(Math.max(0,(int)Math.ceil(x)),Math.max(0,(int)Math.ceil(y)),
                     Math.min(w,(int)Math.floor(x+pageW)),Math.min(h,(int)Math.floor(y+pageH)));
             if(clip.isEmpty())throw new IOException("页面不在视口内");
-            Canvas bg=new Canvas(result);
-            bg.drawColor(0xffe5e9f1);
-            Paint white=new Paint();white.setColor(Color.WHITE);bg.drawRect(clip,white);
+            result.eraseColor(Color.WHITE);
             Matrix m=new Matrix();
             m.setScale(pageW/page.getWidth(),pageH/page.getHeight());
             m.postTranslate(x,y);

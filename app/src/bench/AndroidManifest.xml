@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <provider android:name="local.poyi.handnote.StudyFixtureProvider" android:authorities="local.poyi.handnote.measure.fixtures" android:exported="false"/>
+        <activity android:name="local.poyi.handnote.StudyRunActivity" android:exported="true" android:screenOrientation="landscape"/>
         <activity android:name="local.poyi.handnote.PerfActivity" android:exported="true" android:screenOrientation="landscape"/>
     </application>
 </manifest>

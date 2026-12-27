@@ -4,243 +4,376 @@ import android.content.*;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.*;
-import java.util.concurrent.*;
 import org.json.*;
+import java.util.*;
+import java.util.concurrent.*;
 
-/** Owns one open document and its save queue across window changes. */
+/** UI owns each page's edit history. Jobs capture document, index and version, never a mutable cursor. */
 final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
-    interface Host {
-        void subjects();
-        void opened();
-        void library();
-        void error(String message);
-    }
-    private static final ExecutorService io=Executors.newSingleThreadExecutor();
-    private final Handler mainHandler=new Handler(Looper.getMainLooper());
+    interface Host { void subjects(); void opened(); void library(); void error(String message); }
+    private static final ExecutorService files=Executors.newSingleThreadExecutor();
+    private static final ExecutorService journal=Executors.newSingleThreadExecutor();
+    private static final ExecutorService render=Executors.newSingleThreadExecutor();
+    private final Handler ui=new Handler(Looper.getMainLooper());
     private final Host host;
     private final Context app;
     private final SharedPreferences prefs;
     private final PdfInkView inkView;
-    private PdfBook book;
     private ReaderScreen screen;
-    private InkStore store;
-    private InkStore.Page edits;
-    private PdfEntry document;
-    private boolean busy, saving, destroyed;
-    private Runnable afterSave;
-    private final java.util.ArrayDeque<JSONArray> undo=new java.util.ArrayDeque<>(), redo=new java.util.ArrayDeque<>();
-    private int currentPage,pageCount;
-    private boolean dirty;
-    private volatile int saveVersion;
-    private final Runnable delayedSave=this::enqueueSave;
+    private boolean destroyed,opening;
+    private long generation,changeId;
+    private Document doc;
+    private int currentPage,first,last;
+    private Runnable onSaved;
     private String status="";
-
-    ReaderSession(Context context,SharedPreferences prefs,Host host) {
-        this.host=host; app=context.getApplicationContext(); this.prefs=prefs;
-        inkView=new PdfInkView(context,this);
+    private final ArrayDeque<Location> previous=new ArrayDeque<>();
+    private final class Sheet {
+        final int index;
+        final Document owner;
+        InkStore.Page edits;
+        volatile long version;
+        boolean dirty,saving,saveDue;
+        JSONArray inFlight;
+        long firstEditAt;
+        String error;
+        final Runnable delayed=()->enqueue(this);
+        final ArrayDeque<JSONArray> undo=new ArrayDeque<>(),redo=new ArrayDeque<>();
+        Sheet(Document d,int i,InkStore.Page e){owner=d;index=i;edits=e;}
     }
-    ReaderScreen attach(Ui ui,Previews previews) {
-        screen=new ReaderScreen(ui,inkView,prefs,previews,this);
-        if(document!=null) { screen.render(document,currentPage,pageCount); buttons(); showStatus(status); }
-        return screen;
+    private final class Document {
+        final PdfEntry entry;
+        final Uri tree;
+        final InkStore store;
+        final Map<Integer,Sheet> sheets=new HashMap<>();
+        final Map<Integer,String> errors=new HashMap<>();
+        PdfBook pdf;
+        int count;
+        boolean loading;
+        volatile boolean closed;
+        Document(PdfEntry e,Uri t) {
+            entry=e;tree=t;store=new InkStore(app,t,e.parentId,e.name);
+        }
+        void close() {
+            closed=true;
+            for(Sheet p:sheets.values())ui.removeCallbacks(p.delayed);
+            render.execute(()->{if(pdf!=null)pdf.close();pdf=null;});
+        }
     }
-    boolean active() { return document!=null; }
-    boolean loading() { return busy || afterSave!=null; }
-    private Uri tree;
-    private final java.util.ArrayDeque<Location> previous=new java.util.ArrayDeque<>();
     private static final class Location {
         final PdfEntry book; final int page; final float[] viewport;
-        Location(PdfEntry entry,int page,float[] viewport){this.book=entry;this.page=page;this.viewport=viewport;}
+        Location(PdfEntry entry,int page,float[] viewport){book=entry;this.page=page;this.viewport=viewport;}
     }
-    String path(){return document==null?"":document.path;}
-    int physicalPage(){return currentPage+1;}
+
+    ReaderSession(Context context,SharedPreferences prefs,Host host) {
+        this.host=host;app=context.getApplicationContext();this.prefs=prefs;
+        inkView=new PdfInkView(context,this);
+    }
+    ReaderScreen attach(Ui u,Previews previews) {
+        screen=new ReaderScreen(u,inkView,prefs,previews,this);
+        if(doc!=null){screen.render(doc.entry,currentPage,doc.count);buttons();screen.status(status,status.contains("失败"));}
+        return screen;
+    }
+    boolean active(){return doc!=null;}
+    boolean loading(){return opening;}
     boolean writing(){return inkView.writing();}
-    @Override public void subjects(){host.subjects();}
+    String path(){return doc==null?"":doc.entry.path;}
+    int physicalPage(){return currentPage+1;}
+    private Sheet selected(){return doc==null?null:doc.sheets.get(currentPage);}
+    @Override public void subjects(){inkView.stopMotion();host.subjects();}
     void open(PdfEntry entry,Uri tree) {
-        if(busy || active()) return;
-        this.tree=tree;
-        load(entry,prefs.getInt("page:"+entry.id,0),null,null,false);
+        if(opening||active())return;
+        openDocument(entry,tree,prefs.getInt("page:"+entry.id,0),null,null);
     }
-    void visit(PdfEntry entry,Uri vault,SubjectCatalog.Item target) {
-        if(busy || writing() || afterSave!=null) return;
-        if(dirty) {leaveAfterSave(()->visit(entry,vault,target));return;}
-        tree=vault;
-        int page=target.page==0?prefs.getInt("page:"+entry.id,0):target.page-1;
-        load(entry,page,target,null,active());
+    void visit(PdfEntry entry,Uri tree,SubjectCatalog.Item target) {
+        if(opening||writing())return;
+        inkView.stopMotion();
+        int index=target.page==0?prefs.getInt("page:"+entry.id,0):target.page-1;
+        if(doc!=null&&doc.entry.id.equals(entry.id)){
+            if(index>=doc.count||index<0){host.error("题卡页码超出当前讲义，请检查版本");return;}
+            remember();
+            jumpTo(index,target.page>0?target.y:-1);
+        } else leave(()->openDocument(entry,tree,index,target,null));
     }
-    @Override public void jump(int index) {
-        if(document==null || index<0 || index>=pageCount || busy || writing()) return;
-        if(dirty) {leaveAfterSave(()->jump(index)); return;}
-        load(document,index,null,null,false);
+    private void remember() {
+        if(doc==null)return;
+        previous.push(new Location(doc.entry,currentPage,inkView.viewport()));
+        if(previous.size()>16)previous.removeLast();
     }
-    private void load(PdfEntry entry,int requested,SubjectCatalog.Item target,Location restore,boolean remember) {
-        busy=true; inkView.setEnabled(false);
-        Location origin=remember?new Location(document,currentPage,inkView.viewport()):null;
-        boolean opening=document==null, switching=document!=entry;
-        showStatus("正在载入页面");
-        InkStore next=switching?new InkStore(app,tree,entry.parentId,entry.name):store;
-        io.execute(()->{
-            PdfBook candidate=null;
+    private void openDocument(PdfEntry entry,Uri tree,int requested,SubjectCatalog.Item target,Location place) {
+        if(opening||destroyed)return;
+        opening=true;long token=++generation;
+        Document candidate=new Document(entry,tree);
+        inkView.stopMotion();show("正在打开讲义");
+        render.execute(()->{
             try {
-                candidate=switching?new PdfBook(app.getContentResolver(),entry):book;
-                int count=candidate.count;
-                if(target!=null && target.page>count) throw new java.io.IOException("题卡页码超出当前讲义，请检查版本");
-                int index=Math.max(0,Math.min(count-1,requested));
-                InkStore.Page loaded=next.load(index+1);
-                Bitmap bitmap=candidate.render(index,0);
-                PageLayers prepared=new PageLayers(inkView,bitmap,loaded.strokes,io,candidate,index);
-                if(switching) { closeBook(); book=candidate; }
-                mainHandler.post(()->{
-                    if(destroyed) return;
-                    if(origin!=null) {
-                        previous.push(origin);
-                        if(previous.size()>16) previous.removeLast();
+                candidate.pdf=new PdfBook(app.getContentResolver(),entry);
+                candidate.count=candidate.pdf.count;
+                if(target!=null&&target.page>candidate.count)throw new java.io.IOException("题卡页码超出当前讲义");
+                int index=Math.max(0,Math.min(candidate.count-1,requested));
+                fetch(candidate,index,null,(loaded,b,layers)->{
+                    if(destroyed||token!=generation||writing()||hasChanges()){
+                        layers.dispose();candidate.close();
+                        if(token==generation){opening=false;refresh();}
+                        return;
                     }
-                    if(restore!=null) previous.pop();
-                    currentPage=index; pageCount=count; document=entry; store=next;
-                    edits=loaded; dirty=loaded.strokes!=loaded.base;
-                    busy=false; undo.clear(); redo.clear(); buttons();
-                    inkView.bind(bitmap,edits.strokes,prepared);
-                    inkView.setEnabled(true);
-                    screen.render(entry,index,count);
-                    prefs.edit().putInt("page:"+entry.id,index).putInt("total:"+entry.id,count)
-                            .putLong("at:"+entry.id,System.currentTimeMillis()).putString("lastId",entry.id).apply();
-                    showStatus(dirty?"本机草稿":"已载入");
-                    if(opening) host.opened();
-                    if(restore!=null) inkView.restore(restore.viewport);
-                    else if(target!=null && target.page>0) inkView.locate(target.y);
-                });
-            } catch(Exception e) {
-                if(switching && candidate!=null) candidate.close();
-                mainHandler.post(()->{
-                    if(destroyed) return;
-                    busy=false; inkView.setEnabled(true);
-                    String message="打开失败："+shortError(e);
-                    if(opening) host.error(message); else showStatus(message);
-                });
-            }
+                    if(place!=null)previous.pop();else if(doc!=null)remember();
+                    if(doc!=null)doc.close();
+                    doc=candidate;opening=false;currentPage=first=last=index;
+                    doc.sheets.put(index,new Sheet(doc,index,loaded));
+                    inkView.bind(b,loaded.strokes,layers,index,doc.count);
+                    if(place!=null)inkView.restore(place.viewport);
+                    else if(target!=null&&target.page>0)inkView.locate(target.y);
+                    screen.render(entry,currentPage,doc.count);host.opened();
+                    rememberPage();refresh();pump();
+                },e->openError(token,candidate,e));
+            }catch(Exception|OutOfMemoryError e){openError(token,candidate,e);}
         });
     }
-    @Override public void back() {
-        if(busy || writing() || screen.exitFocus()) return;
-        if(dirty) { leaveAfterSave(this::back); return; }
-        if(!previous.isEmpty()) {
-            Location place=previous.peek();
-            load(place.book,place.page,null,place,false); return;
+    private interface Loaded {void show(InkStore.Page p,Bitmap b,PageLayers layers);}
+    private void fetch(Document d,int index,InkStore.Page known,Loaded done,java.util.function.Consumer<Throwable> error){
+        files.execute(()->{
+            if(d.closed)return;
+            try{
+                InkStore.Page data=known!=null?known:d.store.load(index+1);
+                render.execute(()->{
+                    if(d.closed)return;
+                    try{
+                        Bitmap b=d.pdf.render(index,0);
+                        PageLayers layer=new PageLayers(inkView,b,data.strokes,render,d.pdf,index);
+                        ui.post(()->done.show(data,b,layer));
+                    }catch(Exception|OutOfMemoryError e){error.accept(e);}
+                });
+            }catch(Exception|OutOfMemoryError e){error.accept(e);}
+        });
+    }
+    private void openError(long token,Document candidate,Throwable error) {
+        candidate.close();
+        ui.post(()->{
+            if(destroyed||token!=generation)return;
+            opening=false;refresh();host.error("打开失败："+reason(error));
+        });
+    }
+    @Override public void jump(int index){jumpTo(index,-1);}
+    private void jumpTo(int index,double anchor){
+        if(doc==null||index<0||index>=doc.count||opening||writing())return;
+        doc.errors.remove(index);inkView.showPage(index,anchor);pump();
+    }
+    @Override public void onViewport(int center,int low,int high){
+        if(doc==null||destroyed)return;
+        first=low;last=high;focus(center);trim();pump();
+    }
+    @Override public void onPenPage(int index){
+        if(doc==null)return;
+        onSaved=null;
+        if(opening){generation++;opening=false;}
+        focus(index);
+    }
+    private void focus(int index){
+        if(currentPage!=index){
+            Sheet old=selected();
+            if(old!=null&&old.dirty)enqueue(old);
+            currentPage=index;
+            screen.render(doc.entry,index,doc.count);
+            ui.removeCallbacks(persistPage);ui.postDelayed(persistPage,300);
         }
-        document=null; edits=null; store=null; undo.clear(); redo.clear();
-        inkView.setPage(null,null,0,0);
-        io.execute(this::closeBook); host.library();
+        refresh();
     }
-    @Override public void undo() { history(undo,redo); }
-    @Override public void redo() { history(redo,undo); }
-    @Override public void save() { if(dirty) enqueueSave(); }
-    private void showStatus(String message) {
-        if(destroyed) return;
-        status=message;
-        screen.status(message,message.contains("失败"));
+    private final Runnable persistPage=this::rememberPage;
+    private void rememberPage(){
+        if(doc==null)return;
+        PdfEntry e=doc.entry;
+        prefs.edit().putInt("page:"+e.id,currentPage).putInt("total:"+e.id,doc.count)
+                .putLong("at:"+e.id,System.currentTimeMillis()).putString("lastId",e.id).apply();
     }
-    private String shortError(Exception e) { return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage(); }
-    private void closeBook() { if(book!=null) { book.close(); book=null; } }
-    void close() {
-        destroyed=true; inkView.releasePage(); mainHandler.removeCallbacksAndMessages(null); io.execute(this::closeBook);
+    private int low(){return Math.max(0,first-1);}
+    private int high(){return Math.min(doc.count-1,last+1);}
+    private void trim(){
+        if(doc==null)return;
+        int low=low(),high=high();
+        inkView.keep(low,high);
+        Iterator<Sheet> it=doc.sheets.values().iterator();
+        while(it.hasNext()){
+            Sheet sheet=it.next();
+            if((sheet.index<low||sheet.index>high)&&!sheet.dirty&&!sheet.saving&&sheet.index!=currentPage)it.remove();
+        }
     }
-
+    private boolean needed(int i) {
+        return i>=low()&&i<=high()&&!inkView.ready(i)&&!doc.errors.containsKey(i);
+    }
+    private void pump() {
+        if(doc==null||doc.loading||destroyed||doc.closed)return;
+        int next=-1;
+        if(needed(currentPage))next=currentPage;
+        else {
+            for(int i=first;i<=last;i++)if(needed(i)){next=i;break;}
+            if(next<0&&needed(last+1))next=last+1;
+            if(next<0&&needed(first-1))next=first-1;
+        }
+        if(next<0)return;
+        final int index=next;
+        Document d=doc;
+        d.loading=true;
+        Sheet existing=d.sheets.get(index);
+        fetch(d,index,existing==null?null:existing.edits,(data,paper,layer)->{
+            if(d!=doc||destroyed){layer.dispose();return;}
+            d.loading=false;
+            if(needed(index)){
+                Sheet page=d.sheets.get(index);
+                if(page==null){page=new Sheet(d,index,data);d.sheets.put(index,page);}
+                if(page.edits.strokes!=data.strokes)layer.update(page.edits.strokes);
+                inkView.supply(index,paper,page.edits.strokes,layer);
+            }else layer.dispose();
+            refresh();trim();pump();
+        },error->ui.post(()->{
+            if(d!=doc||destroyed)return;
+            d.loading=false;d.errors.put(index,reason(error));
+            inkView.loadError(index,"载入失败，点击页码重试");refresh();pump();
+        }));
+    }
+    @Override public void back(){
+        if(writing()||screen.exitFocus())return;
+        if(opening&&active()){opening=false;generation++;refresh();return;}
+        inkView.stopMotion();
+        if(!previous.isEmpty()){
+            Location p=previous.peek();
+            if(doc.entry.id.equals(p.book.id)){
+                previous.pop();jump(p.page);inkView.restore(p.viewport);
+            }else leave(()->openDocument(p.book,doc.tree,p.page,null,p));
+            return;
+        }
+        leave(()->{rememberPage();doc.close();doc=null;inkView.releasePage();host.library();});
+    }
+    boolean hasChanges(){
+        if(doc!=null)for(Sheet sheet:doc.sheets.values())if(sheet.saving||sheet.dirty)return true;
+        return false;
+    }
+    private void leave(Runnable action) {
+        if(!hasChanges()){action.run();return;}
+        onSaved=action;flush();show("正在保存后切换，落笔可取消切换");
+    }
+    @Override public void undo(){history(false);}
+    @Override public void redo(){history(true);}
+    private void history(boolean redo) {
+        Sheet p=selected();
+        if(p==null || writing() || !inkView.ready(currentPage))return;
+        ArrayDeque<JSONArray> from=redo?p.redo:p.undo, to=redo?p.undo:p.redo;
+        if(from.isEmpty())return;
+        to.push(p.edits.strokes);change(p,from.pop());
+    }
+    private void buttons(){
+        Sheet p=selected(); boolean ok=p!=null&&inkView.ready(currentPage);
+        screen.history(ok&&!p.undo.isEmpty(),ok&&!p.redo.isEmpty());
+    }
     @Override public void onStrokeCommitted(JSONObject stroke) {
-        JSONArray next = new JSONArray();
-        for (int i = 0; i < edits.strokes.length(); i++) next.put(edits.strokes.opt(i));
-        next.put(stroke);
-        onPageReplaced(next);
+        Sheet p=selected();
+        JSONArray next=new JSONArray();
+        for(int i=0;i<p.edits.strokes.length();i++)next.put(p.edits.strokes.opt(i));
+        next.put(stroke);onPageReplaced(next);
     }
-
     @Override public void onPageReplaced(JSONArray strokes) {
-        undo.push(edits.strokes);
-        if (undo.size() > 60) undo.removeLast();
-        redo.clear();
-        updatePage(strokes);
+        Sheet p=selected();
+        p.undo.push(p.edits.strokes);if(p.undo.size()>60)p.undo.removeLast();
+        p.redo.clear(); change(p,strokes);
     }
-
-    private void history(java.util.ArrayDeque<JSONArray> from, java.util.ArrayDeque<JSONArray> to) {
-        if (from.isEmpty() || busy || inkView.writing() || afterSave != null) return;
-        to.push(edits.strokes);
-        updatePage(from.pop());
-    }
-
-    private void buttons() {
-        screen.history(!undo.isEmpty(),!redo.isEmpty());
-    }
-
-    private void updatePage(JSONArray strokes) {
-        edits = new InkStore.Page(edits.base, strokes, edits.existed);
-        inkView.setStrokes(strokes);
-        buttons();
-        dirty = true;
-        int version = ++saveVersion;
-        InkStore target = store;
-        InkStore.Page snapshot = edits;
-        int page = currentPage + 1;
-        io.execute(() -> {
-            if (version != saveVersion) return;
-            try { target.journal(page, snapshot); }
-            catch (Exception e) { mainHandler.post(() -> {
-                if (version == saveVersion && dirty) showStatus("草稿失败：" + shortError(e));
-            }); }
+    private void change(Sheet p,JSONArray strokes){
+        onSaved=null;p.edits=p.edits.edit(strokes);p.error=null;p.dirty=true;
+        long version=p.version=++changeId;
+        inkView.setStrokes(p.index,strokes);
+        InkStore.Page snapshot=p.edits;
+        JSONArray pending=p.inFlight;
+        journal.execute(()->{
+            if(version!=p.version)return;
+            try{p.owner.store.journal(p.index+1,snapshot,version,pending);}
+            catch(Exception e){ui.post(()->{if(!destroyed&&p.owner==doc&&p.version==version&&p.dirty)show("草稿失败："+reason(e));});}
         });
-        mainHandler.removeCallbacks(delayedSave);
-        mainHandler.postDelayed(delayedSave, 650);
-        showStatus("正在保存");
+        long now=SystemClock.uptimeMillis();
+        if(p.firstEditAt==0)p.firstEditAt=now;
+        ui.removeCallbacks(p.delayed);
+        ui.postAtTime(p.delayed,Math.min(now+1050,p.firstEditAt+12000));
+        refresh();
     }
-
-    private void leaveAfterSave(Runnable action) {
-        if (afterSave != null) return;
-        afterSave = action;
-        inkView.setEnabled(false);
-        enqueueSave();
+    @Override public void save(){
+        Sheet p=selected();
+        // Manual save also accepts this page's recovered draft. Merely opening
+        // its neighbour or pausing the activity must not overwrite the original.
+        if(p!=null && !p.dirty && p.edits.strokes!=p.edits.base){
+            p.dirty=true;p.version=++changeId;
+        }
+        flush();
     }
-
-    private void enqueueSave() {
-        if (!dirty || saving || destroyed) return;
-        mainHandler.removeCallbacks(delayedSave);
-        saving = true;
-        int version = saveVersion, page = currentPage + 1;
-        InkStore target = store;
-        InkStore.Page snapshot = edits;
-        showStatus("保存中");
-        io.execute(() -> {
+    private void flush(){
+        if(doc==null)return;
+        for(Sheet p:doc.sheets.values())enqueue(p);
+    }
+    private void enqueue(Sheet p) {
+        if(!p.dirty||destroyed||p.owner.closed)return;
+        if(p.saving){p.saveDue=true;return;}
+        ui.removeCallbacks(p.delayed);
+        p.saving=true;p.error=null;p.saveDue=false;p.firstEditAt=0;
+        p.inFlight=p.edits.strokes;
+        long version=p.version;
+        InkStore.Page snapshot=p.edits;
+        files.execute(()->{
             try {
-                InkStore.Page saved = target.save(page, snapshot);
-                boolean external = !saved.strokes.toString().equals(snapshot.strokes.toString());
-                mainHandler.post(() -> {
-                    if (destroyed) return;
-                    saving = false;
+                InkStore.Page saved=p.owner.store.save(p.index+1,snapshot,version);
+                boolean external=saved.strokes!=snapshot.strokes && !saved.strokes.toString().equals(snapshot.strokes.toString());
+                ui.post(()->{
+                    if(destroyed||p.owner!=doc)return;
+                    p.saving=false;p.inFlight=null;
                     try {
-                        if (external) { undo.clear(); redo.clear(); buttons(); }
-                        if (version != saveVersion) {
-                            JSONArray newer = external ? InkPage.merge(snapshot.strokes, edits.strokes, saved.strokes) : edits.strokes;
-                            edits = new InkStore.Page(saved.base, newer, true);
-                            inkView.setStrokes(newer);
-                            enqueueSave();
-                            return;
+                        if(external){p.undo.clear();p.redo.clear();}
+                        if(p.version!=version) {
+                            JSONArray latest=external?InkPage.merge(snapshot.strokes,p.edits.strokes,saved.strokes):p.edits.strokes;
+                            // A different page can advance the sidecar version. If
+                            // this page was unchanged, preserve identities for delta drafts.
+                            p.edits=external?saved.edit(latest):new InkStore.Page(snapshot.strokes,latest,true,saved.fingerprint);
+                            if(external)updateFromDisk(p,snapshot.strokes,latest);
+                            if(onSaved!=null || p.index!=currentPage || p.saveDue)enqueue(p);
+                        } else {
+                            p.edits=external?saved:new InkStore.Page(snapshot.strokes,snapshot.strokes,true,saved.fingerprint);
+                            p.dirty=false;
+                            if(external)updateFromDisk(p,snapshot.strokes,saved.strokes);
                         }
-                        // Preserve the existing immutable object identities after a byte-equivalent save.
-                        edits = external?saved:new InkStore.Page(snapshot.strokes,snapshot.strokes,true);
-                        dirty = false;
-                        if (external && inkView.writing()) inkView.rebaseErase(snapshot.strokes, saved.strokes);
-                        else if (external) inkView.setStrokes(saved.strokes);
-                        showStatus(external ? "已合并" : "已保存");
-                        Runnable action = afterSave; afterSave = null;
-                        inkView.setEnabled(true);
-                        if (action != null) action.run();
-                    } catch (Exception e) { failedSave(e); }
+                        refresh();trim();
+                        if(onSaved!=null&&!hasChanges()&&!writing()){
+                            Runnable action=onSaved;onSaved=null;action.run();
+                        }
+                    } catch(Exception e){failed(p,e);}
                 });
-            } catch (Exception e) { mainHandler.post(() -> { if (!destroyed) failedSave(e); }); }
+            } catch(Exception|OutOfMemoryError e){ui.post(()->failed(p,e));}
         });
     }
-
-    private void failedSave(Exception error) {
-        saving = false; afterSave = null;
-        inkView.setEnabled(true);
-        showStatus("保存失败：" + shortError(error));
+    private void updateFromDisk(Sheet p,JSONArray original,JSONArray newer)throws Exception {
+        if(p.index==currentPage&&writing())inkView.rebaseErase(original,newer);
+        else inkView.setStrokes(p.index,newer);
     }
-
+    private void failed(Sheet p,Throwable e) {
+        if(destroyed||p.owner!=doc)return;
+        p.saving=false;p.inFlight=null;p.error=reason(e);p.dirty=true;onSaved=null;
+        refresh();
+    }
+    private void refresh() {
+        if(destroyed||doc==null)return;
+        buttons();
+        if(doc.errors.containsKey(currentPage)){show("打开失败："+doc.errors.get(currentPage));return;}
+        for(Sheet p:doc.sheets.values())if(p.error!=null){show("保存失败 · 第 "+(p.index+1)+" 页 · "+p.error);return;}
+        if(opening)show("正在打开讲义");
+        else if(!inkView.ready(currentPage))show("正在载入页面");
+        else if(hasChanges())show("保存中");
+        else if(selected()!=null&&selected().edits.strokes!=selected().edits.base)show("本机草稿");
+        else show("已保存");
+    }
+    private void show(String message){
+        if(destroyed || message.equals(status))return;
+        status=message; screen.status(message,message.contains("失败"));
+    }
+    private static String reason(Throwable e) {
+        if(e instanceof OutOfMemoryError)return "当前页面内存不足";
+        return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();
+    }
+    void pause(){inkView.cancelInteraction();onSaved=null;rememberPage();flush();}
+    void close() {
+        if(doc!=null){flush();doc.close();doc=null;}
+        destroyed=true;generation++;inkView.releasePage();ui.removeCallbacksAndMessages(null);
+    }
 }

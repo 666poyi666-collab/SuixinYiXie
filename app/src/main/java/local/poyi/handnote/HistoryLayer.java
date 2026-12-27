@@ -47,6 +47,24 @@ final class HistoryLayer {
         return new Frozen(index.copyTo(new Stroke[index.size()]));
     }
 
+    Snapshot snapshot(int count){
+        if(count==index.size())return snapshot();
+        Stroke[] marks=new Stroke[count];
+        for(int i=0;i<count;i++)marks[i]=index.mark(i);
+        return new Frozen(marks);
+    }
+
+    /** Only capture a bounded suffix. The worker never reads the mutable spatial index. */
+    Snapshot slice(int first,int limit,RectF bounds) {
+        Stroke[] marks=new Stroke[limit-first];
+        bounds.setEmpty();
+        for(int i=first;i<limit;i++) {
+            Stroke s=marks[i-first]=index.mark(i);
+            bounds.union(s.left,s.top,s.right,s.bottom);
+        }
+        return new Frozen(marks);
+    }
+
     /** UI thread. Bitmap pixels, original array indices. Caller performs the exact hit test. */
     void candidates(float x, float y, float radiusX, float radiusY, BitSet out) {
         index.candidates(x, y, radiusX, radiusY, out);
@@ -75,9 +93,12 @@ final class HistoryLayer {
             draw(canvas);
             return;
         }
-        if (startStrokeIndex >= count || !canvas.getClipBounds(clip)) return;
-        for (int i = Math.max(0, startStrokeIndex); i < count; i++)
-            drawMark(canvas, index.mark(i), paint, clip);
+        drawRange(canvas,startStrokeIndex,count);
+    }
+
+    void drawRange(Canvas canvas,int start,int end) {
+        if(start>=end || !canvas.getClipBounds(clip))return;
+        for(int i=start;i<end;i++)drawMark(canvas,index.mark(i),paint,clip);
     }
 
     void clear() {

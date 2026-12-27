@@ -83,8 +83,13 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         super.onActivityResult(code,result,data);
         if(code!=PICK_TREE || result!=RESULT_OK || data==null || data.getData()==null) return;
         Uri selected=data.getData();
-        int flags=data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        try { getContentResolver().takePersistableUriPermission(selected,flags); }
+        if((data.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)==0){error("请授予讲义目录读取权限");return;}
+        try {
+            if((data.getFlags()&Intent.FLAG_GRANT_WRITE_URI_PERMISSION)!=0)
+                getContentResolver().takePersistableUriPermission(selected,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            else getContentResolver().takePersistableUriPermission(selected,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
         catch(SecurityException e) { error("请重新授权讲义目录"); return; }
         tree=selected; prefs.edit().putString("treeUri",tree.toString()).apply();
         reload();
@@ -173,8 +178,11 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         if(session.active()) session.back();
         else if(!session.loading()) finish();
     }
+    // Compatibility entry for API 26–32. API 33+ uses the platform dispatcher
+    // registered in onCreate, including predictive back on Android 16.
+    @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() { back(); }
-    @Override protected void onPause() { session.save(); super.onPause(); }
+    @Override protected void onPause() { session.pause(); super.onPause(); }
     @Override protected void onDestroy() {
         scanner.shutdownNow(); previews.close(); session.close(); super.onDestroy();
     }

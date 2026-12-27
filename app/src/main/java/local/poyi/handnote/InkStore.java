@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.HashMap;
 
 /** One immutable document address. All calls run on the serial storage worker. */
 final class InkStore {
@@ -22,6 +23,12 @@ final class InkStore {
     private final Uri tree;
     private final String parent, name;
     private final File directory;
+    // Only the serial storage worker touches the source index or writes the vault.
+    private InkDirectory indexed;
+    private byte[] indexDigest;
+    private long indexSize=-1,indexTime=-1,documentSize=-1,documentTime=-1;
+    private Uri indexedUri;
+    private final HashMap<Integer,Long> draftVersions=new HashMap<>();
 
     InkStore(Context context, Uri tree, String parent, String name) {
         this.resolver = context.getContentResolver();
@@ -35,21 +42,27 @@ final class InkStore {
     static final class Page {
         final JSONArray base, strokes;
         final boolean existed;
-        Page(JSONArray base, JSONArray strokes, boolean existed) {
-            this.base = base; this.strokes = strokes; this.existed = existed;
+        final byte[] fingerprint;
+        Page(JSONArray base, JSONArray strokes, boolean existed,byte[] fingerprint) {
+            this.base=base; this.strokes=strokes; this.existed=existed;this.fingerprint=fingerprint;
         }
+        Page edit(JSONArray next){return new Page(base,next,existed,fingerprint);}
     }
 
     private Uri locate() throws IOException {
+        documentTime=documentSize=-1;
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent);
         try (Cursor cursor = resolver.query(children, new String[]{
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_SIZE,DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
             if (cursor == null || cursor.getExtras().getBoolean(DocumentsContract.EXTRA_LOADING))
                 throw new IOException("目录尚未就绪");
             Uri found = null;
             while (cursor.moveToNext()) if (name.equals(cursor.getString(1))) {
                 if (found != null) throw new IOException("检测到同名笔迹文件");
+                documentSize=cursor.isNull(2)?-1:cursor.getLong(2);
+                documentTime=cursor.isNull(3)?-1:cursor.getLong(3);
                 found = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0));
             }
             return found;
@@ -66,32 +79,86 @@ final class InkStore {
         return new AtomicFile(new File(directory, "draft-" + page + ".json"));
     }
 
-    Page load(int page) throws Exception {
-        Uri uri = locate();
-        JSONArray remote = uri == null ? new JSONArray() : InkPage.read(open(uri), page);
-        AtomicFile pending = draft(page);
-        if (!pending.getBaseFile().exists() && !new File(pending.getBaseFile() + ".bak").exists())
-            return new Page(remote, remote, uri != null);
-        JSONObject data = new JSONObject(new String(pending.readFully(), StandardCharsets.UTF_8));
-        if (uri == null && data.getBoolean("existed")) throw new IOException("原文件暂时找不到，本机草稿仍在");
-        JSONArray recovered = InkPage.merge(data.getJSONArray("base"), data.getJSONArray("local"), remote);
-        if (remote.toString().equals(recovered.toString())) {
-            pending.delete();
-            return new Page(remote, remote, uri != null);
-        }
-        return new Page(remote, recovered, uri != null);
+    private static byte[] digest(byte[] input)throws Exception {
+        return MessageDigest.getInstance("SHA-256").digest(input);
     }
 
-    void journal(int page, Page state) throws Exception {
-        if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("无法创建恢复目录");
-        JSONObject data = new JSONObject().put("base", state.base).put("local", state.strokes)
-                .put("existed", state.existed);
-        AtomicFile pending = draft(page);
-        FileOutputStream stream = pending.startWrite();
-        try {
-            stream.write(data.toString().getBytes(StandardCharsets.UTF_8));
-            pending.finishWrite(stream);
-        } catch (Exception e) { pending.failWrite(stream); throw e; }
+    private static byte[] bounded(InputStream source,int size)throws IOException {
+        try(InputStream in=source) {
+            byte[] data=new byte[size];
+            int offset=0;
+            while(offset<size) {
+                int n=in.read(data,offset,size-offset);
+                if(n<0)throw new IOException("笔迹文件正在变化，请稍后重试");
+                offset+=n;
+            }
+            if(in.read()!=-1)throw new IOException("笔迹文件正在变化，请稍后重试");
+            return data;
+        }
+    }
+
+    private void remember(Uri uri,InkDirectory table,byte[] hash) {
+        indexedUri=uri;indexed=table;indexDigest=hash;indexTime=documentTime;indexSize=documentSize;
+    }
+    private InkDirectory directory(byte[] raw)throws Exception {
+        try {return InkDirectory.open(raw);}
+        catch(IOException unsupported) {
+            // Only the official strict reader can decide whether a non-indexable document is valid.
+            InkPage.read(new ByteArrayInputStream(raw),0);return null;
+        }
+    }
+    Page load(int page)throws Exception {
+        Uri uri=locate();
+        JSONArray remote;
+        byte[] fingerprint=null;
+        if(uri==null)remote=new JSONArray();
+        else if(documentSize>0 && documentSize<=InkDirectory.LIMIT) {
+            if(indexed==null||!uri.equals(indexedUri)||indexSize!=documentSize||indexTime<=0||indexTime!=documentTime) {
+                byte[] raw=bounded(open(uri),(int)documentSize);
+                remember(uri,directory(raw),digest(raw));
+            }
+            remote=indexed==null?InkPage.read(open(uri),page):indexed.read(page);
+            fingerprint=indexed==null?null:indexed.fingerprint(page);
+        } else remote=InkPage.read(open(uri),page);
+        synchronized(draftVersions) {
+            AtomicFile pending=draft(page);
+            if(!pending.getBaseFile().exists()&&!new File(pending.getBaseFile()+".bak").exists())
+                return new Page(remote,remote,uri!=null,fingerprint);
+            JSONObject data=new JSONObject(new String(pending.readFully(),StandardCharsets.UTF_8));
+            if(uri==null&&data.getBoolean("existed"))throw new IOException("原文件暂时找不到，本机草稿仍在");
+            JSONArray recovered=DraftCodec.recover(data,remote);
+            if(remote.toString().equals(recovered.toString())) {
+                pending.delete();
+                return new Page(remote,remote,uri!=null,fingerprint);
+            }
+            return new Page(remote,recovered,uri!=null,fingerprint);
+        }
+    }
+
+    void journal(int page,Page state,long version,JSONArray inFlight)throws Exception {
+        synchronized(draftVersions) {
+            if(draftVersions.getOrDefault(page,-1L)>=version)return;
+        }
+        if(!directory.isDirectory()&&!directory.mkdirs()&&!directory.isDirectory())throw new IOException("无法创建恢复目录");
+        JSONObject json=DraftCodec.encode(state.base,state.strokes,state.existed,inFlight);
+        byte[] bytes=json.toString().getBytes(StandardCharsets.UTF_8);
+        synchronized(draftVersions) {
+            if(draftVersions.getOrDefault(page,-1L)>=version)return;
+            AtomicFile pending=draft(page);
+            FileOutputStream stream=pending.startWrite();
+            try {
+                stream.write(bytes);pending.finishWrite(stream);
+                draftVersions.put(page,version);
+            } catch(Exception e){pending.failWrite(stream);throw e;}
+        }
+    }
+
+    private void complete(int page,long version) {
+        synchronized(draftVersions) {
+            if(draftVersions.getOrDefault(page,-1L)<=version) {
+                draft(page).delete();draftVersions.put(page,version);
+            }
+        }
     }
 
     private static byte[] copy(InputStream input, OutputStream output) throws Exception {
@@ -108,25 +175,39 @@ final class InkStore {
         }
     }
 
-    Page save(int page, Page state) throws Exception {
-        journal(page, state);
-        Uri uri = locate();
-        if (uri == null && state.existed) throw new IOException("原文件已移动或删除，已暂停写回");
-        File source = new File(directory, "incoming.json");
-        File staged = new File(directory, "staged.json");
-        File backup = new File(directory, "previous.json");
-        byte[] before = copy(uri == null ? new ByteArrayInputStream(EMPTY) : open(uri), new FileOutputStream(source));
-        JSONArray remote = InkPage.read(new FileInputStream(source), page);
-        JSONArray result = InkPage.merge(state.base, state.strokes, remote);
-        if (uri != null && remote.toString().equals(result.toString())) {
-            draft(page).delete();
-            source.delete();
-            return new Page(result, result, true);
+    Page save(int page,Page state,long version)throws Exception {
+        journal(page,state,version,null);
+        Uri uri=locate();
+        if(uri==null&&state.existed)throw new IOException("原文件已移动或删除，已暂停写回");
+        File source=new File(directory,"incoming.json");
+        File staged=new File(directory,"staged.json");
+        File backup=new File(directory,"previous.json");
+        byte[] before=copy(uri==null?new ByteArrayInputStream(EMPTY):open(uri),new FileOutputStream(source));
+        long size=source.length();
+        InkDirectory table=null;
+        if(size>0&&size<=InkDirectory.LIMIT) {
+            table=indexed!=null&&Arrays.equals(indexDigest,before)?indexed:directory(bounded(new FileInputStream(source),(int)size));
         }
-        InkPage.write(new FileInputStream(source), page, result, new FileOutputStream(staged));
-        JSONArray check = InkPage.read(new FileInputStream(staged), page);
-        if (!check.toString().equals(result.toString())) throw new IOException("暂存校验失败");
-        byte[] expected = copy(new FileInputStream(staged), null);
+        boolean unmodified=table!=null&&state.fingerprint!=null&&Arrays.equals(table.fingerprint(page),state.fingerprint);
+        JSONArray remote=unmodified?state.base:table!=null?table.read(page):InkPage.read(new FileInputStream(source),page);
+        JSONArray result=unmodified?state.strokes:InkPage.merge(state.base,state.strokes,remote);
+        if(uri!=null&&!unmodified&&remote.toString().equals(result.toString())) {
+            if(!Arrays.equals(before,copy(open(uri),null)))throw new IOException("笔迹已更新，请重试");
+            complete(page,version);source.delete();
+            return new Page(result,result,true,table==null?null:table.fingerprint(page));
+        }
+        InkDirectory stagedTable=null;
+        JSONArray check;
+        if(table!=null) {
+            byte[] updated=table.rewrite(page,result);
+            copy(new ByteArrayInputStream(updated),new FileOutputStream(staged));
+            if(updated.length<=InkDirectory.LIMIT)stagedTable=InkDirectory.open(updated);
+        } else {
+            InkPage.write(new FileInputStream(source),page,result,new FileOutputStream(staged));
+        }
+        check=stagedTable==null?InkPage.read(new FileInputStream(staged),page):stagedTable.read(page);
+        if(!check.toString().equals(result.toString()))throw new IOException("暂存校验失败");
+        byte[] expected=copy(new FileInputStream(staged),null);
         Uri latest = locate();
         if (uri == null ? latest != null : !uri.equals(latest) || !Arrays.equals(before, copy(open(uri), null)))
             throw new IOException("文件刚更新，请重试保存");
@@ -144,8 +225,9 @@ final class InkStore {
         copy(new FileInputStream(staged), out);
         if (!uri.equals(locate()) || !Arrays.equals(expected, copy(open(uri), null)))
             throw new IOException("保存后校验失败，已保留备份");
-        draft(page).delete();
+        remember(uri,stagedTable,expected);
+        complete(page,version);
         staged.delete();
-        return new Page(result, result, true);
+        return new Page(result,result,true,stagedTable==null?null:stagedTable.fingerprint(page));
     }
 }

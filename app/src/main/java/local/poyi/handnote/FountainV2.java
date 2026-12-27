@@ -19,12 +19,15 @@ final class FountainV2 {
     }
     static double unit(double n){return Double.isFinite(n)?Math.max(0,Math.min(1,n)):0;}
     static int window(double smoothing){return Math.max(1,Math.min(50,(int)(unit(smoothing)*50)));}
+    static double slowGain(Config c,double d) {
+        return c.L>0&&d>c.I&&d<=c.L?1+c.a*(1-d/c.L):1;
+    }
     static double localWidth(Config c,double pressure,double d) {
         if(!Double.isFinite(d)||d<0) d=0;
         double p=Double.isFinite(pressure)?unit(pressure):.6;
         double base=Math.max(c.min,c.w*(c.sP==0?1:Math.pow(p,2*c.sP)));
         double high=1-.6*c.sV*Math.atan(.06*Math.max(0,d-c.U));
-        double low=c.L>0&&d>c.I&&d<=c.L?1+c.a*(1-d/c.L):1;
+        double low=slowGain(c,d);
         return Math.max(c.min,Math.min((1+c.a)*c.w,base*high*low));
     }
     static final class Sample {

@@ -103,6 +103,8 @@ final class InkPage {
         }
     }
 
+    static void validatePage(JSONArray page)throws Exception { index(page); }
+
     private static Map<String, JSONObject> index(JSONArray strokes) throws Exception {
         Map<String, JSONObject> map = new LinkedHashMap<>();
         for (int i = 0; i < strokes.length(); i++) {
@@ -120,12 +122,18 @@ final class InkPage {
     }
 
     static JSONArray merge(JSONArray base, JSONArray local, JSONArray remote) throws Exception {
+        return merge(base,local,remote,null);
+    }
+
+    static JSONArray merge(JSONArray base, JSONArray local, JSONArray remote, JSONArray writing) throws Exception {
         Map<String, JSONObject> b = index(base), l = index(local), r = index(remote);
+        Map<String, JSONObject> pending = writing==null?null:index(writing);
         Set<String> ids = new LinkedHashSet<>(r.keySet());
         ids.addAll(l.keySet());
         JSONArray result = new JSONArray();
         for (String id : ids) {
             JSONObject original = b.get(id), here = l.get(id), there = r.get(id);
+            if(pending!=null&&!same(original,there)&&same(pending.get(id),there))original=there;
             boolean edited = !same(original, here);
             if (edited && !same(original, there) && !same(here, there))
                 throw new IOException("两端改动了同一笔，已暂停写回");
