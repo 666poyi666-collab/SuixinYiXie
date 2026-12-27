@@ -12,11 +12,17 @@ import static local.poyi.handnote.R.drawable.*;
 
 final class LibraryScreen {
     interface Actions {
-        void subjects(); void subject(String subject); void theme(int selected);
+        void updates(); void subjects(); void subject(String subject); void theme(int selected);
         void sync(); void choose(); void reload(); void open(PdfEntry book);
     }
     final LinearLayout root;
     private final Ui u;
+    private final TextView update;
+    void updateHint(String name){
+        update.setVisibility(name==null?View.GONE:View.VISIBLE);
+        update.setText(wide?"发现新版本  "+name:"更新");
+        if(name!=null)u.label(update,"更新至 "+name);
+    }
     private final Actions actions;
     private final SharedPreferences prefs;
     private final Previews previews;
@@ -51,7 +57,12 @@ final class LibraryScreen {
         u.add(brand,u.icon(mark,0,0),35,35);
         if(wide) { u.gap(brand,10); TextView app=u.text(u.c.getString(R.string.app_name),18,TEXT,true);
             app.setLetterSpacing(.025f);u.add(brand,app,0,-1); }
+        u.tap(brand,0,14,actions::updates);u.label(brand,"随心一写 · 检查更新");
+        update=u.center("检查更新",13,BLUE,true);
+        u.tap(update,TINT,12,actions::updates);update.setVisibility(View.GONE);
         u.add(rail,brand,-1,68);
+        LinearLayout upgrade=u.row();u.pad(upgrade,wide?10:6,0);
+        u.add(upgrade,update,-1,38);u.add(rail,upgrade,-1,-2);
         ScrollView scroll=new ScrollView(u.c); scroll.setVerticalScrollBarEnabled(false);
         nav=u.col(); u.pad(nav,wide?9:6,0); scroll.addView(nav);
         u.add(rail,scroll,-1,0);
@@ -87,7 +98,8 @@ final class LibraryScreen {
             Ui.Menu menu=u.new Menu();
             menu.item(ic_sync,"重新扫描",actions::reload);
             menu.item(ic_folder,"选择仓库",actions::choose);
-            menu.show(account,160);
+            menu.item(ic_sync,"检查更新",actions::updates);
+            menu.show(account,166);
         });
 
         LinearLayout content=u.col(); u.add(root,content,0,-1);
