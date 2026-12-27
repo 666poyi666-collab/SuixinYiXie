@@ -65,7 +65,7 @@ final class VaultIndex {
         Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent);
         Map<String,String> dirs=new LinkedHashMap<>();
         try(Cursor cursor=resolver.query(children,new String[]{Document.COLUMN_DOCUMENT_ID,
-                Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_LAST_MODIFIED},null,null,null)) {
+                Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_LAST_MODIFIED,Document.COLUMN_SIZE},null,null,null)) {
             if(cursor==null) throw new IOException("读取目录失败 " + prefix);
             while(cursor.moveToNext()) {
                 String id=cursor.getString(0), name=cursor.getString(1);
@@ -79,7 +79,7 @@ final class VaultIndex {
                     inputs.put(prefix+name,DocumentsContract.buildDocumentUriUsingTree(tree,id));
                 } else if(name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
                     result.add(new PdfEntry(name,id,parent,
-                            DocumentsContract.buildDocumentUriUsingTree(tree,id),prefix+name,cursor.getLong(3)));
+                            DocumentsContract.buildDocumentUriUsingTree(tree,id),prefix+name,cursor.getLong(3),cursor.isNull(4)?-1:cursor.getLong(4)));
                 }
             }
         }

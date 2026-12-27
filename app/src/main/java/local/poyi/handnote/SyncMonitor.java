@@ -22,7 +22,7 @@ final class SyncMonitor {
     ReceiptBook book=new ReceiptBook();
     LinkCheck link;
     String issue="";
-    boolean available,waitingToWrite,checkPublished;
+    boolean available,waitingToWrite,checkPublished,missingFolder;
     SyncMonitor(Context app,Uri tree,Runnable render) {
         this.render=render;
         files=new VaultFiles(app.getApplicationContext().getContentResolver(),tree);
@@ -61,7 +61,7 @@ final class SyncMonitor {
             ReceiptBook next=new ReceiptBook();
             LinkCheck check=LinkCheck.restore(prefs.getString("check",null));
             String problem="";
-            boolean found=false;
+            boolean found=false,missing=false;
             try {
                 next=ReceiptBook.parse(prefs.getString("outbox",""));
                 next.accept(prefs.getString("verified",""));
@@ -77,7 +77,7 @@ final class SyncMonitor {
                 }
                 boolean send=prefs.getBoolean("unsent",false),test=prefs.getBoolean("publishCheck",false);
                 Uri folder=files.reviewFolder(send||test);
-                if(folder==null)problem="暂未找到电脑端 PDF 直写回执目录，请检查仓库同步。";
+                if(folder==null){missing=true;problem="未找到电脑回执目录。请确认两端选中了同一仓库，并已同步 PDF 直写插件。";}
                 else{
                     found=true;
                     if(send&&!next.records.isEmpty()){
@@ -101,14 +101,14 @@ final class SyncMonitor {
             } catch(Exception failure){
                 problem="暂时无法核对电脑回执，请检查目录权限和同步应用。";
             }
-            ReceiptBook result=next;String message=problem;boolean ok=found;
+            ReceiptBook result=next;String message=problem;boolean ok=found,noFolder=missing;
             boolean waiting=prefs.getBoolean("unsent",false),sent=!prefs.getBoolean("publishCheck",false);
             LinkCheck state=check;
             ui.post(()->{
                 if(closed||serial!=generation)return;
                 lastCheck=System.currentTimeMillis();book=result;link=state;
                 checkPublished=sent;waitingToWrite=waiting;
-                issue=message;available=ok;busy=false;
+                issue=message;available=ok;missingFolder=noFolder;busy=false;
                 render.run();
                 if(!foreground)return;
                 if(wantPoll)ui.postDelayed(poll,80);

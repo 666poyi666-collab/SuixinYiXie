@@ -1,0 +1,58 @@
+/* Only host chrome, insets and standalone layout. Subject styles precede this file. */
+html, body { height:100%; margin:0; background:#f4f6f5; color:#23332e; font:15px/1.5 system-ui,sans-serif }
+body { display:flex; flex-direction:column; overflow:hidden; -webkit-tap-highlight-color:transparent }
+body.theme-dark { background:#181c25; color:#eef2fc; color-scheme:dark }
+[hidden], #root .sw-view[hidden] { display:none!important }
+#modes { display:flex; flex:none; justify-content:center; gap:6px; padding:6px; border-bottom:1px solid #8e9e971f }
+#modes button,.sw-close { border:0; border-radius:10px; font:inherit; color:inherit; background:transparent; min-height:40px; padding:6px 18px }
+#modes button[aria-pressed=true], .sw-close { background:#315bea; color:white }
+#root { position:relative; flex:1; min-height:0; overflow:hidden }
+#root>.sw-view { box-sizing:border-box; width:100%; height:100%; min-height:0 }
+.sw-status { text-align:center; margin:12vh auto; padding:18px; max-width:32em; line-height:1.8; overflow-wrap:anywhere }
+#notice { z-index:10000; position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#19233aeb; color:white; padding:10px 18px; border-radius:16px; pointer-events:none }
+.sw-shade { position:fixed; inset:0; z-index:1000; background:#101d3866; display:grid; place-items:center }
+.sw-modal { width:min(720px,88vw); max-height:82vh; overflow:auto; border-radius:18px; padding:18px 24px; background:white; color:#19233a; box-sizing:border-box }
+.theme-dark .sw-modal { background:#252b37; color:#eef2fc }
+.sw-close { float:right; position:sticky; top:0; z-index:1 }
+.sw-modal article,.sw-modal .ybt-modal-body { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.85 }
+.sw-modal .ybt-modal { height:auto; display:block; overflow:visible }
+.sw-modal details { margin-top:20px; border-top:1px solid #80908e55 }
+.sw-modal summary { padding:12px 0; cursor:pointer; font-weight:600 }
+.sw-modal .katex-display { overflow-x:auto; overflow-y:hidden; padding-block:6px }
+.sw-modal .katex { font-size:1.08em; white-space:normal }
+#root .chem-jump { position:relative; inset:auto!important; width:min(100%,880px); box-sizing:border-box; margin:auto; height:100%; max-height:100%; font-size:15px; border-radius:0; box-shadow:none }
+#root .chem-jump :is(.cq-grip,.cq-subjects,.mq-pager,[aria-label^="收起"],[aria-label^="关闭"]) { display:none!important }
+#root .chem-jump.cq-mini { height:auto }
+#root .chem-jump :is(.mq-body,.mq-index,.mq-results,.cq-items,.cq-choose,.cq-rows) { flex:1; max-height:none }
+#root .chem-jump .cq-chip { min-width:84px; min-height:44px; padding:8px 12px }
+#root .chem-jump .cq-chip strong { font-size:15px }
+#root .chem-jump .cq-chip small { font-size:12px }
+#root .chem-jump :is(.cq-choose input,.mq-input input) { font-size:16px; min-height:40px }
+#root .chem-jump header { justify-content:space-between }
+#root .chem-jump button { min-height:36px }
+#root .chem-jump .cq-icon { min-width:40px }
+#root .chem-jump .mq-questions { grid-template-columns:repeat(auto-fill,minmax(104px,1fr)) }
+#root .chem-jump .mq-q { min-height:72px }
+#root .chem-jump .mq-q strong { font-size:16px }
+#root .chem-jump .mq-q small { font-size:12px }
+#root .study-switch { display:none!important }
+#root .atlas .librarybody { grid-template-columns:1fr }
+#root .atlas .books button { min-height:92px }
+#root .atlas .studyRail { max-width:760px; margin:auto }
+#root .atlas .task { min-height:48px }
+#root .atlas .taskcontent { flex:1 }
+#root .atlas .planlist { min-height:260px }
+#root .atlas .home { overflow:auto }
+#root .atlas .scrollview { min-height:0 }
+#root .ybt-row-lib { cursor:pointer }
+#root .ybt-main { height:100%; box-sizing:border-box; overflow:auto }
+#root .yg-root { overflow:auto }
+@media (max-height:460px) {
+  #root .chem-jump:not(.cq-mini) { overflow:auto }
+  #root .chem-jump :is(.mq-body,.mq-index,.cq-items,.cq-choose) { min-height:148px }
+}
+@media (max-width:480px) {
+  #modes button { padding-inline:10px; font-size:14px }
+  #notice { width:80vw; box-sizing:border-box }
+  #root .atlas .homeTitle { flex-wrap:wrap }
+}

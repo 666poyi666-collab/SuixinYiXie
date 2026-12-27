@@ -8,8 +8,8 @@ android {
         applicationId 'local.poyi.handnote'
         minSdk 26
         targetSdk 36
-        versionCode 8
-        versionName '0.7.0'
+        versionCode 9
+        versionName '0.8.0'
     }
 }
 
@@ -56,4 +56,12 @@ if (project.hasProperty('sxxyMeasure')) {
         java.srcDir 'src/bench/java'
         assets.srcDir '../build/perf-input'
     }
+}
+
+// A source-only checkout can build the native study desk without personal plugin sources.
+// Never take previously generated assets if a local source was removed or changed.
+def subjectVault = System.getenv('HANDNOTE_SUBJECT_VAULT') ?: new File(System.getProperty('user.home'), 'Documents/Obsidian Vault').path
+if (!project.hasProperty('nativeStudyOnly') && (System.getenv('HANDNOTE_SUBJECT_VAULT') ||
+        new File(subjectVault, '生物语文/插件源码/src/main.tsx').isFile())) {
+    apply from: rootProject.file('gradle/subject-web.gradle')
 }

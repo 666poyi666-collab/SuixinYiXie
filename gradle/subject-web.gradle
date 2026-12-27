@@ -1,0 +1,17 @@
+// Apply at the end of app/build.gradle, after any buildDirectory override.
+// The transformer verifies each external input. Never snapshot or cache the Vault as task inputs.
+def subjectWebAssets = layout.buildDirectory.dir('generated/subjectWebAssets')
+def subjectWebTask = tasks.register('prepareSubjectWeb', Exec) {
+    workingDir rootProject.projectDir
+    inputs.dir(rootProject.file('tools/subject-web'))
+    outputs.dir(subjectWebAssets)
+    outputs.upToDateWhen { false }
+    environment 'NODE_OPTIONS', ''
+    environment 'NODE_PATH', ''
+    commandLine 'node', 'tools/subject-web/build.mjs', subjectWebAssets.get().asFile.absolutePath
+}
+android.sourceSets.main.assets.srcDir(subjectWebAssets)
+tasks.named('preBuild').configure { dependsOn subjectWebTask }
+tasks.matching { it.name.startsWith('merge') && it.name.endsWith('Assets') }.configureEach {
+    dependsOn subjectWebTask
+}

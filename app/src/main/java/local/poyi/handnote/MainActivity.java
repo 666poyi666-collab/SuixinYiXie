@@ -33,12 +33,16 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     private AppUpdates updater;
     boolean canUpdate(){
         return !isFinishing()&&!isDestroyed()&&session!=null&&!session.active()&&!session.loading()
-                &&!session.hasChanges()&&!session.writing()&&!study.open;
+                &&!session.hasChanges()&&!session.writing()&&!study.open&&(pluginWindow==null||!pluginWindow.isShowing());
     }
     @Override public void updates(){if(canUpdate()){library.hideKeyboard();updater.open();}}
     private boolean scanning, pendingSubjects;
     private SyncMonitor monitor;
     private SyncCenter syncPanel;
+    private SettingsPanel options;
+    private Dialog pluginWindow;
+    private final Map<String,Boolean> installedPlugins=new HashMap<>();
+    private String pendingPlugin;
     private boolean foreground;
     private String vaultName="";
 
@@ -58,19 +62,30 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     }
     private void build() {
         boolean reopen=syncPanel!=null && syncPanel.visible();
+        int showOptions=options==null?-1:options.selected();
         if(panel!=null)panel.detach();
         Ui.palette(prefs.getInt("studioTheme",0));
         Ui ui=new Ui(this);
         root=new FrameLayout(this); root.setBackgroundColor(Ui.PAPER);
         if(Build.VERSION.SDK_INT>=30) getWindow().setDecorFitsSystemWindows(false);
+        getWindow().setStatusBarColor(Ui.PAPER);
+        getWindow().setNavigationBarColor(Ui.RAIL);
+        if(Build.VERSION.SDK_INT<30){
+            int bars=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if(Build.VERSION.SDK_INT>=27)bars|=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            View decor=getWindow().getDecorView();
+            decor.setSystemUiVisibility(Ui.dark?decor.getSystemUiVisibility()&~bars:decor.getSystemUiVisibility()|bars);
+        }
         ui.inset(root);
-        panel=new SubjectPanel(ui,study,scanner,previews,this::selectStudy,this::sync);
+        panel=new SubjectPanel(ui,study,scanner,previews,this::selectStudy,this::sync,this::showPlugin);
         library=new LibraryScreen(ui,model,prefs,previews,this);
         updater.attach(library);
         reader=session.attach(ui,previews);
         root.addView(library.root,new FrameLayout.LayoutParams(-1,-1));
         root.addView(reader.root,new FrameLayout.LayoutParams(-1,-1));
         root.addView(panel.root,new FrameLayout.LayoutParams(-1,-1));
+        options=new SettingsPanel(ui,this,prefs,previews);
+        root.addView(options.root,new FrameLayout.LayoutParams(-1,-1));
         syncPanel=new SyncCenter(ui,this);
         root.addView(syncPanel.root,new FrameLayout.LayoutParams(-1,-1));
         progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
@@ -86,6 +101,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
             int light=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             if(controller!=null)controller.setSystemBarsAppearance(Ui.dark?0:light,light);
         }
+        if(showOptions>=0)options.show(showOptions);
         if(reopen)syncPanel.show();
         refreshSync();
         if(study.open && vault!=null) panel.show(vault.subjects,lessons,session.path(),session.physicalPage(),false);
@@ -99,8 +115,31 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         if(!session.active()) library.rememberScroll();
         previews.clearQueue(); build();
     }
+    @Override public void settings() {
+        if(!canUpdate())return;
+        library.hideKeyboard();options.show(0);
+    }
+    boolean hasVault(){return tree!=null;}
+    String vaultPath(){
+        if(tree==null)return "尚未连接讲义库";
+        return DocumentsContract.getTreeDocumentId(tree).replaceFirst("^primary:","内部存储 / ");
+    }
+    void rebuildShelf(){
+        if(!canUpdate())return;
+        library.rememberScroll();previews.clearQueue();build();
+    }
     @Override public void choose() {
-        if(scanning || session.loading()) return;
+        if(scanning || !canUpdate()){
+            Toast.makeText(this,"请等待当前操作完成",Toast.LENGTH_SHORT).show();return;
+        }
+        if(tree==null){pickVault();return;}
+        new Ui(this).showDialog(new AlertDialog.Builder(this).setTitle("切换仓库？")
+                .setMessage("当前仓库  "+vaultPath()+"\n\n原文件和笔迹会保留。选择其他文件夹后，书库将显示新目录中的讲义。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("选择文件夹",(d,i)->pickVault()).create(),416);
+    }
+    private void pickVault(){
+        if(scanning||!canUpdate())return;
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|
                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
@@ -119,13 +158,14 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         }
         catch(SecurityException e) { error("请重新授权讲义目录"); return; }
         tree=selected;updater.change(tree); prefs.edit().putString("treeUri",tree.toString()).apply();
+        model.row=model.inset=0;
         attachMonitor();
         reload();
     }
     @Override public void reload() {
         if(scanning || session.loading()) return;
         if(tree==null) { choose(); return; }
-        vault=null;lessons=null;checkingLessons=false;studyIssue=""; study.reset(); model.populated=false; scanning=true; library.scanning(); previews.clearQueue();
+        vault=null;lessons=null;checkingLessons=false;studyIssue=""; study.reset(); model.populated=false; scanning=true; library.scanning(); previews.rescan();
         Uri selected=tree;
         String id=DocumentsContract.getTreeDocumentId(selected);
         vaultName=id.substring(Math.max(id.lastIndexOf('/'),id.lastIndexOf(':'))+1);
@@ -145,7 +185,11 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
                     if(isDestroyed()) return;
                     scanning=false; vault=next;lessons=prepared; library.status(result.size()+" 份讲义");
                     refreshSync();
-                    if(pendingSubjects && !session.active() && !isFinishing()) {pendingSubjects=false;subjects();}
+                    if(pendingSubjects && !session.active() && !isFinishing()) {
+                        String desired=pendingPlugin;
+                        pendingSubjects=false;pendingPlugin=null;
+                        if(desired==null)subjects();else showPlugin(desired);
+                    }
                 });
             } catch(Exception e) {
                 runOnUiThread(()->{
@@ -157,7 +201,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     }
     @Override public void open(PdfEntry entry) {
         if(!model.populated || session.loading() || session.active()) return;
-        pendingSubjects=false; library.rememberScroll(); library.hideKeyboard(); previews.clearQueue();
+        pendingSubjects=false;pendingPlugin=null;library.rememberScroll(); library.hideKeyboard(); previews.clearQueue();
         progress.setVisibility(View.VISIBLE); session.open(entry,tree);
     }
     @Override public void error(String message) {
@@ -178,7 +222,31 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         library.rememberScroll();
         prefs.edit().putInt("studioTheme",choice).apply();build();
     }
+    boolean hasPlugin(String subject) {
+        return installedPlugins.computeIfAbsent(subject,s->SubjectWeb.available(this,s));
+    }
+    void showPlugin(String subject) {
+        if(session.loading()||session.writing()||isDestroyed()||isFinishing())return;
+        if(scanning){
+            pendingSubjects=true;pendingPlugin=subject;
+            Toast.makeText(this,"正在准备"+subject+"资料",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if(vault==null){choose();return;}
+        if(pluginWindow!=null&&pluginWindow.isShowing())return;
+        library.hideKeyboard();
+        pluginWindow=SubjectWeb.show(this,tree,vault,subject,item->{
+            if(isDestroyed()||isFinishing())return;
+            if(study.open)panel.visit(item);else selectStudy(item);
+        },()->{if(!study.open)nativeSubject(subject);});
+    }
     @Override public void subject(String subject) {
+        if(hasPlugin(subject)&&prefs.getBoolean("desktop:"+subject,true)){
+            showPlugin(subject);return;
+        }
+        nativeSubject(subject);
+    }
+    void nativeSubject(String subject) {
         study.initialized=false;study.subject=subject;study.query="";study.kind="全部";study.position=0;
         subjects();
     }
@@ -231,16 +299,18 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         StudyStats stats=lessons==null?null:lessons.stats();
         int tasks=stats==null?0:stats.pending;
         int pending=monitor==null?tasks:tasks+monitor.book.pending();
-        boolean alert=stats!=null&&(stats.conflicts>0||stats.invalid>0);
+        boolean unlinked=monitor!=null&&monitor.missingFolder;
+        boolean alert=!studyIssue.isEmpty()||stats!=null&&(stats.conflicts>0||stats.invalid>0)
+                ||monitor!=null&&!unlinked&&!monitor.issue.isEmpty()||vault!=null&&!vault.copies.isEmpty();
         boolean confirmed=monitor!=null&&monitor.issue.isEmpty()&&pending==0&&!monitor.book.records.isEmpty();
-        library.syncState(alert?"待核对":pending>0?pending+" 待确认":confirmed?"电脑已收":"同步中心",
+        library.syncState(alert?"待核对":pending>0?pending+" 待确认":unlinked?"未接入回执":confirmed?"电脑已收":"同步中心",
                 alert||pending>0?Ui.GOLD:confirmed?Ui.GREEN:Ui.SUB,confirmed&&!alert);
         updateReaderIndicator();
         syncPanel.display(monitor,session,vault==null?Collections.emptyList():vault.copies,stats,studyIssue);
     }
     @Override public void subjects() {
         if(scanning) {
-            pendingSubjects=!session.active();
+            pendingSubjects=!session.active();pendingPlugin=null;
             Toast.makeText(this,"学科资料正在整理，请稍候",Toast.LENGTH_SHORT).show();
             return;
         }
@@ -260,6 +330,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     }
     private void back() {
         if(syncPanel.visible()){syncPanel.hide();return;}
+        if(options.visible()){options.hide();return;}
         if(study.open) { panel.back(); return; }
         if(session.active()) session.back();
         else if(!session.loading()) finish();
@@ -272,11 +343,16 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         super.onResume();foreground=true;updater.resume();
         if(monitor!=null)monitor.foreground(true);
     }
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if(previews!=null&&level>=TRIM_MEMORY_RUNNING_LOW)previews.trim();
+    }
     @Override protected void onPause() {
         updater.pause();foreground=false;if(monitor!=null)monitor.foreground(false);
         panel.pause();session.pause(); super.onPause();
     }
     @Override protected void onDestroy() {
+        if(pluginWindow!=null)pluginWindow.dismiss();
         updater.close();
         if(monitor!=null)monitor.close();
         panel.detach();scanner.shutdown(); previews.close(); session.close(); super.onDestroy();

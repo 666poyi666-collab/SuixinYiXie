@@ -12,7 +12,7 @@ import static local.poyi.handnote.R.drawable.*;
 
 final class LibraryScreen {
     interface Actions {
-        void updates(); void subjects(); void subject(String subject); void theme(int selected);
+        void updates(); void subjects(); void subject(String subject); void theme(int selected); void settings();
         void sync(); void choose(); void reload(); void open(PdfEntry book);
     }
     final LinearLayout root;
@@ -38,7 +38,8 @@ final class LibraryScreen {
     private final TextView syncHint;
     private final ImageView syncIcon;
     private boolean grid;
-    private final int cols;
+    private final int cols,coverHeight;
+    private final Rows rows;
     private final int[] tints={0xffeaf0fb,0xffe5f3ef,0xfff7eddf,0xfff1edfc,0xfffcf0eb,0xffe7f3f7};
     private final int[] colors={0xff567adf,0xff2d9977,0xffcc8f41,0xff8770cc,0xffd57368,0xff4b95b0};
 
@@ -49,7 +50,10 @@ final class LibraryScreen {
         wide=u.width>=860;
         int side=wide?Math.min(214,Math.round(u.width*.185f)):68;
         inner=u.width-side-(wide?52:32);
-        cols=Math.max(1,Math.min(8,Math.round((inner+12)/174f)));
+        boolean small=prefs.getBoolean("smallCovers",false);
+        cols=Math.max(1,Math.min(8,Math.round((inner+12)/(small?132f:174f))));
+        coverHeight=small?120:148;
+        rows=new Rows();
         root=u.row(); root.setBackgroundColor(PAPER);
         LinearLayout rail=u.col(); rail.setBackgroundColor(RAIL);
         u.add(root,rail,side,-1);
@@ -66,16 +70,6 @@ final class LibraryScreen {
         ScrollView scroll=new ScrollView(u.c); scroll.setVerticalScrollBarEnabled(false);
         nav=u.col(); u.pad(nav,wide?9:6,0); scroll.addView(nav);
         u.add(rail,scroll,-1,0);
-        LinearLayout account=wide?u.row():railIcon(ic_vault,BLUE,"仓库");
-        if(wide) { u.pad(account,12,0); u.add(account,u.icon(ic_vault,BLUE,5),31,31); }
-        vault=u.text("连接仓库",14,TEXT,true);
-        activity=u.text("",12,SUB,false);
-        if(wide) {
-            LinearLayout labels=u.col(); labels.setGravity(Gravity.CENTER_VERTICAL);
-            u.gap(account,7); u.add(account,labels,0,-1);
-            u.add(labels,vault,-1,23); u.add(labels,activity,-1,20);
-            u.add(account,u.icon(ic_more,SUB,0),21,21);
-        }
         LinearLayout railFoot=u.col();u.pad(railFoot,wide?10:6,3);
         LinearLayout style=wide?u.row():railIcon(dark?ic_moon:ic_sun,SUB,"外观");
         if(wide) {
@@ -92,15 +86,36 @@ final class LibraryScreen {
         });
         u.label(style,"切换外观");u.add(railFoot,style,-1,wide?43:52);
         u.add(rail,railFoot,-1,-2);u.divider(rail,false);
-        u.add(rail,account,-1,60);
-        u.label(account,"仓库选项");
-        u.tap(account,0,10,()->{
+        LinearLayout account=wide?u.row():u.col();account.setGravity(Gravity.CENTER);
+        u.pad(account,wide?8:0,0);
+        TextView avatar=u.center("随",15,BLUE,true);
+        avatar.setBackground(u.shape(TINT,20,0));
+        vault=u.text("未连接",13,TEXT,true);
+        vault.setAutoSizeTextTypeUniformWithConfiguration(11,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        vault.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        activity=u.text("",11,SUB,false);
+        LinearLayout profile=u.row();
+        profile.setGravity(wide?Gravity.CENTER_VERTICAL:Gravity.CENTER);
+        if(wide)profile.setPadding(u.d(4),0,0,0);
+        u.add(profile,avatar,30,30);
+        if(wide) {
+            LinearLayout labels=u.col();labels.setGravity(Gravity.CENTER_VERTICAL);
+            u.gap(profile,7);u.add(profile,labels,0,-1);
+            u.add(labels,vault,-1,21);u.add(labels,activity,-1,18);
+        }
+        u.add(account,profile,wide?0:46,46);
+        u.label(profile,"设置");u.tap(profile,0,12,actions::settings);
+        ImageView more=u.icon(ic_more,SUB,11);
+        u.add(account,more,wide?42:46,44);
+        Runnable shortcuts=()->{
             Ui.Menu menu=u.new Menu();
+            menu.item(ic_settings,"设置",actions::settings);
             menu.item(ic_sync,"重新扫描",actions::reload);
-            menu.item(ic_folder,"选择仓库",actions::choose);
-            menu.item(ic_sync,"检查更新",actions::updates);
-            menu.show(account,166);
-        });
+            menu.item(ic_download,"检查更新",actions::updates);
+            menu.show(wide?account:more,178);
+        };
+        u.label(more,"更多选项");u.tap(more,0,12,shortcuts);
+        u.add(rail,account,-1,wide?60:96);
 
         LinearLayout content=u.col(); u.add(root,content,0,-1);
         LinearLayout header=u.row(); u.pad(header,wide?26:16,0);
@@ -116,13 +131,13 @@ final class LibraryScreen {
         u.add(field,search,0,-1);
         ImageView reset=u.button(ic_close,"清空搜索",()->search.setText(""));
         u.pad(reset,12,12); reset.setVisibility(View.GONE); u.add(field,reset,44,44);
-        u.add(header,field,shortHeader?0:Math.min(308,u.width/3),40);
+        u.add(header,field,shortHeader?0:Math.min(308,Math.min(u.width/3,Math.max(138,inner-245))),40);
         u.gap(header,10);
         LinearLayout cloud=u.row();cloud.setGravity(Gravity.CENTER);
         syncIcon=u.icon(ic_cloud,SUB,0);
         syncHint=u.text("同步中心",13,SUB,true);
         u.add(cloud,syncIcon,20,20);
-        if(inner>=565){u.gap(cloud,7);u.add(cloud,syncHint,-2,-1);}
+        if(inner>=486&&prefs.getBoolean("syncLabel",true)){u.gap(cloud,7);u.add(cloud,syncHint,-2,-1);}
         u.tap(cloud,0,21,actions::sync);u.press(cloud);u.pad(cloud,12,0);
         cloud.setForeground(u.shape(0,21,LINE));u.label(cloud,"同步中心");
         u.add(header,cloud,-2,40);
@@ -164,6 +179,19 @@ final class LibraryScreen {
         u.gap(shelf,14); u.add(shelf,segment,88,40);
         u.add(intro,shelf,-1,55);
         list.addHeaderView(intro,null,false);
+        list.setAdapter(rows);
+        list.setOnScrollListener(new AbsListView.OnScrollListener(){
+            private int before;
+            public void onScrollStateChanged(AbsListView v,int state){}
+            public void onScroll(AbsListView v,int first,int size,int total){
+                if(size==0||model.shown.isEmpty()||list.getVisibility()!=View.VISIBLE)return;
+                int columns=grid?cols:1;
+                int start=first<before?(first-3)*columns:(first+size-1)*columns;
+                before=first;
+                for(int i=Math.max(0,start);i<Math.min(start+2*columns,model.shown.size());i++)
+                    previews.prefetch(model.shown.get(i));
+            }
+        });
         empty=u.col(); empty.setGravity(Gravity.CENTER); u.pad(empty,12,12);
         emptyScroll=new ScrollView(u.c); emptyScroll.setFillViewport(true);
         emptyScroll.addView(empty,new ScrollView.LayoutParams(-1,-2));
@@ -201,7 +229,7 @@ final class LibraryScreen {
     void scanning() { activity.setText("正在扫描"); empty("正在整理讲义","正在读取文件夹和 PDF 列表",null,null); }
     void problem(String error) { empty("暂时无法载入",error,"重新选择仓库",actions::choose); }
     void data(String name) {
-        vault.setText(name); activity.setText(model.all.size()+" 份讲义");
+        vault.setText(name);vault.setTooltipText(name);activity.setText(model.all.size()+" 份讲义");
         if(!search.getText().toString().equals(model.query)) search.setText(model.query); else refresh();
         restoreScroll();
     }
@@ -272,7 +300,7 @@ final class LibraryScreen {
     }
     private void navItem(String key,String label,int icon,int number,int color) {
         boolean active=model.category.equals(key);
-        LinearLayout item=wide?u.row():railIcon(icon,active?BLUE:color,label.substring(0,2));
+        LinearLayout item=wide?u.row():railIcon(icon,active?BLUE:color,key.isEmpty()?"书库":label.substring(0,2));
         if(wide) {
             u.pad(item,10,0);
             u.add(item,u.icon(icon,active?BLUE:color,0),20,20);
@@ -305,6 +333,7 @@ final class LibraryScreen {
         heading.setText(name); heading.setTooltipText(name);
         section.setText(!model.query.isEmpty()?"搜索结果":model.category.isEmpty()?"全部讲义":"讲义");
         count.setText(model.shown.size()+" 份");
+        rows.notifyDataSetChanged();
         if(model.shown.isEmpty()) {
             if(model.all.isEmpty()) empty("这里还没有讲义","所选文件夹中没有可用的 PDF。","选择其他仓库",actions::choose);
             else empty(model.query.isEmpty()?"暂无讲义":"没有找到匹配的讲义",model.category.equals("@stars")?
@@ -313,9 +342,11 @@ final class LibraryScreen {
         }
         emptyScroll.setVisibility(View.GONE); list.setVisibility(View.VISIBLE); recent.removeAllViews();
         if(model.category.isEmpty() && model.query.isEmpty()) {
-            PdfEntry head=model.history.isEmpty()?model.shown.get(0):model.history.get(0);
-            u.add(recent,resume(head),-1,inner>=660?142:136);
-            u.gap(recent,10);
+            if(prefs.getBoolean("showResume",true)){
+                PdfEntry head=model.history.isEmpty()?model.shown.get(0):model.history.get(0);
+                u.add(recent,resume(head),-1,inner>=660?142:136);
+                u.gap(recent,10);
+            }
             LinearLayout quick=u.row();
             for(int n=0;n<SubjectCatalog.SUBJECTS.length;n++){
                 final String subject=SubjectCatalog.SUBJECTS[n];
@@ -323,7 +354,7 @@ final class LibraryScreen {
             }
             u.add(recent,quick,-1,inner<612?72:60);
         }
-        list.setAdapter(new Rows());
+        list.setSelection(0);
     }
 
     private View resume(PdfEntry e) {
@@ -331,7 +362,7 @@ final class LibraryScreen {
         wrap.addView(new Skyline(u),new FrameLayout.LayoutParams(-1,-1));
         LinearLayout info=u.col();info.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout sub=u.row();
-        boolean started=last(e)>0;
+        boolean started=last(e)>0&&prefs.getBoolean("resumePage",true);
         int theme=warm?0xff83512c:BLUE;
         u.add(sub,u.icon(started?ic_clock:ic_books,theme,0),15,15);u.gap(sub,6);
         u.add(sub,u.text(started?"继续阅读":"打开讲义",12,theme,true),-2,-1);
@@ -360,57 +391,107 @@ final class LibraryScreen {
         u.tap(wrap,0,19,()->actions.open(e));u.press(wrap);
         return wrap;
     }
-    private ImageView paper(PdfEntry e,int page) {
-        ImageView paper=new ImageView(u.c);
-        paper.setScaleType(ImageView.ScaleType.FIT_CENTER); paper.setBackgroundColor(PAPER);
-        paper.setElevation(u.d(2)); previews.bind(paper,e,page); return paper;
+    /** Recycle the image targets and labels themselves, not only a row container. */
+    private final class Cell {
+        final LinearLayout root;
+        final ImageView paper,star;
+        final FrameLayout mat;
+        final TextView title,location;
+        PdfEntry book;
+        Cell(boolean gridMode) {
+            root=gridMode?u.col():u.row();u.pad(root,6,gridMode?0:6);
+            u.tap(root,0,12,()->{if(book!=null)actions.open(book);});
+            u.press(root);
+            root.setOnLongClickListener(v->{
+                if(book==null)return false;
+                PdfEntry item=book;
+                u.showDialog(new android.app.AlertDialog.Builder(u.c).setTitle("文件位置")
+                    .setMessage(item.path).setPositiveButton("打开",(d,i)->actions.open(item))
+                    .setNegativeButton("关闭",null).create(),428);
+                return true;
+            });
+            paper=new ImageView(u.c);
+            paper.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            paper.setBackgroundColor(PAPER);
+            paper.setElevation(u.d(2));
+            star=u.icon(ic_star,SUB,10);
+            u.tap(star,0,10,this::toggleStar);
+            if(gridMode) {
+                mat=new FrameLayout(u.c);
+                int height=coverHeight-28;
+                mat.addView(paper,new FrameLayout.LayoutParams(u.d(Math.round(height*86f/120f)),u.d(height),Gravity.CENTER));
+                u.surface(star,PAPER,15,8);u.pad(star,14,14);star.setTranslationZ(u.d(3));
+                FrameLayout.LayoutParams pin=new FrameLayout.LayoutParams(u.d(44),u.d(44),Gravity.TOP|Gravity.END);
+                pin.setMargins(0,u.d(1),u.d(1),0);mat.addView(star,pin);
+                u.add(root,mat,-1,coverHeight);u.gap(root,7);
+            } else {
+                mat=null;
+                u.add(root,paper,38,52);u.gap(root,13);
+            }
+            LinearLayout captions=u.col();captions.setGravity(gridMode?Gravity.TOP:Gravity.CENTER_VERTICAL);
+            title=u.text("",14,TEXT,true);
+            title.setMaxLines(gridMode?2:1);
+            title.setLineSpacing(u.d(1),1);u.add(captions,title,-1,-2);
+            location=u.text("",12,SUB,false);
+            location.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            u.add(captions,location,-1,23);
+            u.add(root,captions,gridMode?-1:0,-2);
+            if(!gridMode)u.add(root,star,44,44);
+        }
+        void bind(PdfEntry e) {
+            book=e;
+            root.setVisibility(e==null?View.INVISIBLE:View.VISIBLE);
+            if(e==null){paper.setTag(null);paper.setImageDrawable(null);return;}
+            if(mat!=null){
+                int tint=tints[tone(e)];
+                mat.setBackground(u.shape(dark?blend(SOFT,tint,.055f):warm?blend(tint,SOFT,.55f):tint,14,0));
+            }
+            previews.bind(paper,e,0);
+            title.setText(e.title);title.setTooltipText(e.title);
+            String parent=e.path.contains("/")?e.path.substring(0,e.path.lastIndexOf('/')):"根目录";
+            location.setText(parent+(last(e)>0&&prefs.getBoolean("resumePage",true)?"   ·   第 "+(page(e)+1)+" 页":""));
+            paintStar();
+        }
+        private void paintStar() {
+            boolean on=starred(book);
+            star.setImageResource(on?ic_star_solid:ic_star);
+            star.setColorFilter(on?GOLD:SUB);star.setSelected(on);
+            u.label(star,(on?"取消星标 · ":"添加星标 · ")+book.title);
+        }
+        private void toggleStar() {
+            if(book==null)return;
+            boolean add=!starred(book);
+            if(add)model.stars.add(book.id);else model.stars.remove(book.id);
+            prefs.edit().putBoolean("star:"+book.id,add).apply();
+            if(!model.category.equals("@stars")){paintStar();navigation();return;}
+            rememberScroll();refresh();restoreScroll();
+        }
     }
-    private View tile(PdfEntry e) {
-        LinearLayout card=grid?u.col():u.row(); u.pad(card,6,grid?0:6);
-        u.tap(card,0,12,()->actions.open(e));
-        card.setOnLongClickListener(v->{ u.showDialog(new android.app.AlertDialog.Builder(u.c).setTitle("文件位置")
-                .setMessage(e.path).setPositiveButton("打开",(dialog,which)->actions.open(e))
-                .setNegativeButton("关闭",null).create(),428); return true; });
-        boolean selected=starred(e);
-        ImageView star=u.button(selected?ic_favorite:ic_star,selected?"取消星标":"添加星标",()->{
-            if(selected) model.stars.remove(e.id); else model.stars.add(e.id);
-            prefs.edit().putBoolean("star:"+e.id,!selected).apply();
-            int first=list.getFirstVisiblePosition(), offset=list.getChildAt(0)==null?0:list.getChildAt(0).getTop();
-            refresh(); list.setSelectionFromTop(first,offset);
-        });
-        star.setColorFilter(selected?GOLD:SUB);
-        if(grid) {
-            FrameLayout frame=new FrameLayout(u.c);
-            int tint=tints[tone(e)];
-            frame.setBackground(u.shape(dark?blend(SOFT,tint,.055f):warm?blend(tint,SOFT,.55f):tint,14,0));
-            frame.addView(paper(e,0),new FrameLayout.LayoutParams(u.d(86),u.d(120),Gravity.CENTER));
-            u.surface(star,PAPER,15,8);u.pad(star,14,14);star.setTranslationZ(u.d(3));
-            FrameLayout.LayoutParams fp=new FrameLayout.LayoutParams(u.d(44),u.d(44),Gravity.TOP|Gravity.END);
-            fp.setMargins(0,u.d(1),u.d(1),0); frame.addView(star,fp);
-            u.add(card,frame,-1,148); u.gap(card,7);
-        } else { u.add(card,paper(e,0),38,52); u.gap(card,13); }
-        LinearLayout captions=u.col(); captions.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title=u.text(e.title,14,TEXT,true); title.setMaxLines(grid?2:1);
-        title.setGravity(Gravity.TOP); u.add(captions,title,-1,-2);
-        String parent=e.path.contains("/")?e.path.substring(0,e.path.lastIndexOf('/')):"根目录";
-        TextView location=u.text(parent+(last(e)>0?"   ·   第 "+(page(e)+1)+" 页":""),12,SUB,false);
-        location.setEllipsize(TextUtils.TruncateAt.MIDDLE); u.add(captions,location,-1,23);
-        u.add(card,captions,grid?-1:0,grid?-2:-1);
-        if(!grid) u.add(card,star,44,44);
-        u.press(card);
-        return card;
+    private final class BookRow extends LinearLayout {
+        final Cell[] cells;
+        BookRow(int n) {
+            super(u.c);setGravity(Gravity.TOP);cells=new Cell[n];
+            for(int i=0;i<n;i++){
+                cells[i]=new Cell(grid);
+                u.add(this,cells[i].root,0,grid?coverHeight+79:68);
+            }
+        }
     }
     private final class Rows extends BaseAdapter {
-        final int n=grid?cols:1;
-        public int getCount() { return (model.shown.size()+n-1)/n; }
-        public Object getItem(int i) { return model.shown.get(i*n); }
-        public long getItemId(int i) { return i; }
-        public boolean isEnabled(int i) { return false; }
-        public View getView(int index,View reused,ViewGroup parent) {
-            LinearLayout row=u.row(); row.setGravity(Gravity.TOP);
-            for(int j=0;j<n;j++) {
+        private int columns(){return grid?cols:1;}
+        @Override public int getViewTypeCount(){return 2;}
+        @Override public int getItemViewType(int i){return grid?0:1;}
+        public int getCount(){return (model.shown.size()+columns()-1)/columns();}
+        public Object getItem(int i){return model.shown.get(i*columns());}
+        public long getItemId(int i){return i;}
+        @Override public boolean areAllItemsEnabled(){return false;}
+        public boolean isEnabled(int i){return false;}
+        public View getView(int index,View reused,ViewGroup parent){
+            int n=columns();
+            BookRow row=reused instanceof BookRow?(BookRow)reused:new BookRow(n);
+            for(int j=0;j<n;j++){
                 int k=index*n+j;
-                u.add(row,k<model.shown.size()?tile(model.shown.get(k)):new Space(u.c),0,grid?227:68);
+                row.cells[j].bind(k<model.shown.size()?model.shown.get(k):null);
             }
             return row;
         }

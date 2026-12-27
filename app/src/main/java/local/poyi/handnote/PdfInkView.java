@@ -277,7 +277,9 @@ final class PdfInkView extends View {
         }
     }
     @Override protected void onDetachedFromWindow() {
-        cancelInteraction();super.onDetachedFromWindow();
+        cancelInteraction();
+        for(int i=0;i<pages.size();i++)pages.valueAt(i).layer.suspend();
+        super.onDetachedFromWindow();
     }
     @Override public void computeScroll() {
         if(flow==null||writing()||!fling.computeScrollOffset())return;
@@ -289,7 +291,7 @@ final class PdfInkView extends View {
     }
 
     PdfInkView(Context context, Callback callback) {
-        super(context); this.callback = callback; setBackgroundColor(0xffe5e9f1);
+        super(context); this.callback = callback; setBackgroundColor(0xffe9eae8);
         dashed=new DashPathEffect(new float[]{dp(5),dp(4)},0);
         fling=new android.widget.OverScroller(context);
         maxVelocity=ViewConfiguration.get(context).getScaledMaximumFlingVelocity();
@@ -302,12 +304,20 @@ final class PdfInkView extends View {
                     settings.getFloat("opacity"+tool,tool.kind.defaultOpacity())));
         }
         active=profiles.get(Mode.PEN);
+        readPenPreferences();
+        // HWUI is enabled by the app. Do not allocate a second full-screen hardware layer on each invalidation.
+        touchSlop=ViewConfiguration.get(context).getScaledTouchSlop();
+    }
+    // Called before opening a book. Practice sheets keep their own initial fit.
+    void applyReadingPreferences() {
+        readPenPreferences();
+        fitWidth=settings.getBoolean("fitWidth",true);
+    }
+    private void readPenPreferences() {
         holdPen=settings.getBoolean("holdStraightPEN",true);
         holdMarker=settings.getBoolean("holdStraightMARKER",true);
         straightMarker=settings.getBoolean("straightMarker",false);
         angleSnap=settings.getBoolean("angleSnap",true);
-        // HWUI is enabled by the app. Do not allocate a second full-screen hardware layer on each invalidation.
-        touchSlop=ViewConfiguration.get(context).getScaledTouchSlop();
     }
     private void beginPinch(MotionEvent e) {
         pinch=new PageFlow.Pinch(e.getX(0),e.getY(0),e.getX(1),e.getY(1),zoom);

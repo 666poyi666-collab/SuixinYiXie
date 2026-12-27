@@ -90,7 +90,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
     @Override public void subjects(){inkView.stopMotion();host.subjects();}
     void open(PdfEntry entry,Uri tree) {
         if(opening||active())return;
-        openDocument(entry,tree,prefs.getInt("page:"+entry.id,0),null,null);
+        openDocument(entry,tree,prefs.getBoolean("resumePage",true)?prefs.getInt("page:"+entry.id,0):0,null,null);
     }
     void visit(PdfEntry entry,Uri tree,SubjectCatalog.Item target) {
         if(opening||writing())return;
@@ -108,6 +108,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         if(previous.size()>16)previous.removeLast();
     }
     private void openDocument(PdfEntry entry,Uri tree,int requested,SubjectCatalog.Item target,Location place) {
+        if(!active())inkView.applyReadingPreferences();
         if(opening||destroyed)return;
         opening=true;long token=++generation;
         Document candidate=new Document(entry,tree);

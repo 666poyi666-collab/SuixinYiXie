@@ -1,5 +1,6 @@
 package local.poyi.handnote;
 
+import android.content.Context;
 import android.content.Intent;
 import android.view.*;
 import android.widget.*;
@@ -21,6 +22,20 @@ final class SyncCenter {
     private final SimpleDateFormat clock=new SimpleDateFormat("MM/dd  HH:mm",Locale.CHINA);
     private final SimpleDateFormat stamp=new SimpleDateFormat("HH:mm:ss",Locale.CHINA);
     private final Runnable check=this::checkAgain;
+    static Intent launchIntent(Context context) {
+        for(String name:new String[]{"com.github.catfriend1.syncthingfork","com.github.catfriend1.syncthingandroid","com.nutomic.syncthingandroid"}){
+            Intent intent=context.getPackageManager().getLaunchIntentForPackage(name);
+            if(intent!=null)return intent;
+        }
+        return null;
+    }
+    static void launch(Context context) {
+        try {
+            Intent target=launchIntent(context);
+            if(target!=null){context.startActivity(target);return;}
+        }catch(RuntimeException ignored){}
+        Toast.makeText(context,"暂时无法启动同步应用",Toast.LENGTH_SHORT).show();
+    }
     SyncCenter(Ui u,MainActivity main){
         this.u=u;this.main=main;
         root=new FrameLayout(u.c);root.setBackgroundColor(0x42101c32);root.setVisibility(View.GONE);
@@ -38,7 +53,7 @@ final class SyncCenter {
         body=u.col();u.pad(body,20,1);scroll.addView(body);
         u.add(sheet,scroll,-1,0);
         LinearLayout foot=u.row();u.pad(foot,20,8);
-        Intent launch=u.c.getPackageManager().getLaunchIntentForPackage("com.github.catfriend1.syncthingfork");
+        Intent launch=launchIntent(u.c);
         if(launch!=null){
             TextView open=u.center("打开 Syncthing",13,BLUE,true);u.tap(open,TINT,13,()->{
                 try{u.c.startActivity(launch);}catch(RuntimeException ex){Toast.makeText(u.c,"暂时无法启动同步应用",Toast.LENGTH_SHORT).show();}
@@ -94,7 +109,7 @@ final class SyncCenter {
         boolean waiting=link!=null&&link.waiting(System.currentTimeMillis())&&issue.isEmpty();
         boolean ready=answered&&link.ready;
         String title=sync==null?"还未选择仓库":!issue.isEmpty()?"回执暂不可用":
-                waiting?"已发起检测，等待电脑回应":answered?"电脑已回应":link!=null?"尚未收到检测回执":"检查电脑连接";
+                waiting?"已发起检测，等待电脑回应":answered?"上次检测已收到电脑回应":link!=null?"尚未收到检测回执":"检查电脑连接";
         String sub=sync==null?"选择与电脑同步的讲义目录":!issue.isEmpty()?issue:waiting?
                 (sync.checkPublished?"检测请求已写入同步目录":"正在写入检测请求"):
                 answered?"上次检测  "+clock.format(new Date(link.seenAt))+"  ·  往返 "+

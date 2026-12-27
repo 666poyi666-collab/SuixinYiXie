@@ -31,7 +31,7 @@ public final class StudyRunActivity extends Activity implements ReaderSession.Ho
     Previews previews;
     int current;
     long down;
-    boolean done,paused,handwriting,proof;
+    boolean done,paused,handwriting,proof,scrollProof;
     int rounds;
     private volatile long peakDraft;
     private volatile boolean stopSampling;
@@ -60,13 +60,20 @@ public final class StudyRunActivity extends Activity implements ReaderSession.Ho
         canvas=locate(screen.root);
         probe=new Handler(metrics.getLooper());probe.post(sampleDraft);
         new File(getFilesDir(),"study.csv").delete();
+        if(getIntent().getBooleanExtra("coverProof",false)) {
+            handler.postDelayed(()->error("shelf watchdog"),70000);
+            new CoverProof(this).start();
+            return;
+        }
         proof=getIntent().getBooleanExtra("proof",false);
+        scrollProof=getIntent().getBooleanExtra("scrollProof",false);
         handwriting=getIntent().getBooleanExtra("handwriting",false);
         rounds=Math.min(10,Math.max(1,getIntent().getIntExtra("rounds",3)));
         handler.postDelayed(()->error("watchdog"),60000L+rounds*55000L);
         new Thread(()->{
             try {
-                if(proof)InkProof.setup(getCacheDir());
+                if(scrollProof)ScrollProof.setup(getCacheDir());
+                else if(proof)InkProof.setup(getCacheDir());
                 else {fixture("book.pdf",PDF);fixture("book.json",INK);}
                 handler.post(()->{
                     if(paused)return;
@@ -95,7 +102,8 @@ public final class StudyRunActivity extends Activity implements ReaderSession.Ho
     public void library(){}
     public void error(String reason){failure=reason;report();}
     public void opened(){
-        if(proof)handler.postDelayed(()->new InkProof(this).start(),620);
+        if(scrollProof)handler.postDelayed(()->new ScrollProof(this).start(),620);
+        else if(proof)handler.postDelayed(()->new InkProof(this).start(),620);
         else handler.postDelayed(()->go(3,0),600);
     }
     void go(int page,int round){

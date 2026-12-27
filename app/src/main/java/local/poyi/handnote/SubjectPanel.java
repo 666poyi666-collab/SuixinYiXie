@@ -37,6 +37,7 @@ final class SubjectPanel implements LessonRun.Listener {
     private final ImageView clear;
     private final ListView list;
     private final TextView empty,label,brand;
+    private final TextView desktop;
     private final Rows adapter=new Rows();
     private final boolean wide;
     private StudyStore store;
@@ -48,7 +49,7 @@ final class SubjectPanel implements LessonRun.Listener {
     private LessonSheet lessonSheet;
     private final Runnable filterDelay=this::doSearch;
     private void doSearch(){change(()->{state.position=0;resetLesson();filter(true);});}
-    SubjectPanel(Ui ui,State s,Executor io,Previews previews,Consumer<SubjectCatalog.Item> select,Runnable sync) {
+    SubjectPanel(Ui ui,State s,Executor io,Previews previews,Consumer<SubjectCatalog.Item> select,Runnable sync,Consumer<String> plugin) {
         u=ui;state=s;this.io=io;openPage=select;openSync=sync;this.previews=previews;wide=u.width>=803;
         root=new FrameLayout(u.c);root.setVisibility(View.GONE);root.setBackgroundColor(0x45101d38);
         root.setOnClickListener(v->hide());
@@ -58,6 +59,10 @@ final class SubjectPanel implements LessonRun.Listener {
         u.add(top,u.button(ic_back,"收起学科中心",this::back),42,42);
         brand=u.text("学科中心",18,TEXT,true);u.pad(brand,8,0);u.add(top,brand,131,-1);
         tabs=u.row();u.add(top,tabs,0,44);
+        desktop=u.center("电脑插件",13,BLUE,true);
+        u.label(desktop,"打开电脑插件");
+        u.tap(desktop,0,11,()->change(()->{keyboard();plugin.accept(state.subject);}));
+        u.add(top,desktop,78,40);
         u.add(top,u.button(ic_cloud,"同步中心",openSync),42,42);
         u.add(sheet,top,-1,58);u.divider(sheet,false);
         split=u.row();u.add(sheet,split,-1,0);
@@ -143,6 +148,10 @@ final class SubjectPanel implements LessonRun.Listener {
             sheet.getLayoutParams().width=width;sheet.requestLayout();
         }
         brand.setVisibility(drawer||u.width<720?View.GONE:View.VISIBLE);
+        boolean pluginReady=u.c instanceof MainActivity && ((MainActivity)u.c).hasPlugin(state.subject);
+        desktop.setVisibility(pluginReady&&!practice()?View.VISIBLE:View.GONE);
+        desktop.setText(drawer?"插件":"电脑插件");
+        desktop.getLayoutParams().width=u.d(drawer?46:78);
         if(full)brand.setText(practice()?"独立重做":"学习卡片");else brand.setText("学科中心");
         sidebar.setVisibility(full?View.GONE:View.VISIBLE);
         detail.setVisibility(sideBySide()||full?View.VISIBLE:View.GONE);
@@ -302,7 +311,7 @@ final class SubjectPanel implements LessonRun.Listener {
         state.position=list.getFirstVisiblePosition();keyboard();root.removeCallbacks(filterDelay);
         resetLesson();state.open=false;state.detail=false;root.setVisibility(View.GONE);
     }
-    private void visit(SubjectCatalog.Item item){
+    void visit(SubjectCatalog.Item item){
         change(()->{
             if(data.resolve(item.path)==null){inform("找不到对应的本机讲义，请检查同步与文件名");return;}
             dismiss();openPage.accept(item);

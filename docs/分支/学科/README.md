@@ -2,6 +2,10 @@
 
 [分支导航](../README.md) · SUB-01 · [原入口方案](../../subject-entry/README.md)
 
+## [0.8.0 平板预览](../../验证/0.8.0.md)
+
+五科通过构建时选取原网页模块和 CSS 复用。使用应用内置资源和授权目录资料，禁止外网、文件访问及网页直接写回。网页右上角进入同科学习台，切换时不移交网页临时答案。物理沿用讲义、笔记。源码有变化需重审文件清单，不能把学习库脚本交给 WebView 执行。
+
 书库和阅读页共用一个入口。当前数据来自已授权目录下的本地文件，索引构建见 [VaultIndex](../../../app/src/main/java/local/poyi/handnote/VaultIndex.java)，筛选与定位见 [SubjectCatalog](../../../app/src/main/java/local/poyi/handnote/SubjectCatalog.java)，面板见 [SubjectPanel](../../../app/src/main/java/local/poyi/handnote/SubjectPanel.java)。
 
 ## 0.7.0 学习台

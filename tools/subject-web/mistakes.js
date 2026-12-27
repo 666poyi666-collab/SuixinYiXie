@@ -1,0 +1,39 @@
+import {read,notify,overlay} from './host.js'
+import {MistakeView} from './ybt-mistakes/main.js'
+
+export function mount(el) {
+  const rows=read('cards')
+  const panel=new MistakeView(rows)
+  const main=document.createElement('main')
+  el.classList.add('ybt')
+  main.className='ybt-main'
+  el.append(main)
+  if (read('cards-error',false)) notify('部分错题超出读取限制或不可用，当前仅显示已载入的题目。')
+  panel.renderLibrary(main)
+}
+
+export function showCard(content,body,text,card) {
+  content.classList.add('ybt')
+  const question = card.sections['题面']
+  if (!question) {
+    body.textContent=text
+  } else {
+    const details=document.createElement('details'), label=document.createElement('summary')
+    label.textContent='展开原卡全文与解析'
+    details.append(label,document.createTextNode(text))
+    body.append(document.createTextNode(question),details)
+  }
+  content.append(body)
+  overlay(content)
+  // Only typeset text nodes in the open card. Never feed Markdown into innerHTML.
+  if (text.length < 24000 && typeof window.renderMathInElement === 'function') {
+    try {
+      window.renderMathInElement(body,{
+        delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},
+          {left:'\\(',right:'\\)',display:false},{left:'$',right:'$',display:false}],
+        throwOnError:false,trust:false,strict:'ignore',maxSize:8,maxExpand:320,
+        errorCallback:()=>{}
+      })
+    } catch { /* Unsupported input stays readable as plain text. */ }
+  }
+}

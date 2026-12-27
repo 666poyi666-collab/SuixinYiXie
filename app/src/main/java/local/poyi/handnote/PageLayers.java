@@ -3,6 +3,7 @@ package local.poyi.handnote;
 import android.graphics.*;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import org.json.JSONArray;
 import java.io.IOException;
@@ -17,7 +18,6 @@ import java.util.concurrent.Executors;
  */
 final class PageLayers {
     private static final int PREVIEW_LIMIT = 7_500_000;
-    private static final int DETAIL_LIMIT = 5_000_000;
     private static final int FLATTEN_AFTER = 12;
     // Small transparent batches bridge rapid writing and the next pan/zoom. Never
     // debounce these behind the next stroke. Budget per page in ARGB pixels.
@@ -29,8 +29,9 @@ final class PageLayers {
         final int start,end;
         final Bitmap ink;
         final RectF rect;
-        Patch(int start,int end,Bitmap ink,RectF rect){
-            this.start=start;this.end=end;this.ink=ink;this.rect=rect;
+        final float scale;
+        Patch(int start,int end,Bitmap ink,RectF rect,float scale){
+            this.start=start;this.end=end;this.ink=ink;this.rect=rect;this.scale=scale;
         }
         int pixels(){return ink.getWidth()*ink.getHeight();}
     }
@@ -39,31 +40,40 @@ final class PageLayers {
     private final View owner;
     private final Paint imagePaint=new Paint(Paint.FILTER_BITMAP_FLAG);
     private final RectF pageBounds=new RectF();
+    private final RectF tileBounds=new RectF();
     private final HistoryLayer history;
     private final Bitmap paper;
     private final Executor pdfWorker;
     private final PdfBook book;
     private final int page;
     private JSONArray strokes;
-    private Bitmap preview, detail;
-    private int prefix,detailPrefix;
-    private volatile int revision,viewRevision;
+    private final PageTiles<Bitmap> tiles;
+    private HistoryLayer.Snapshot frozen;
+    private Bitmap preview;
+    private int prefix;
+    private volatile int revision;
     private volatile boolean disposed;
-    private boolean building, requestPending, suspended;
+    private boolean building, suspended;
+    private long zoomReadyAt;
     private float scale,left,top;
-    private int viewWidth,viewHeight,detailX,detailY;
+    private int viewWidth,viewHeight;
 
     // Production builds this while opening a page on the document worker.
     PageLayers(View owner, Bitmap paper, JSONArray strokes, Executor worker, PdfBook book, int page) {
         this.owner=owner; this.paper=paper; this.strokes=strokes;
         this.pdfWorker=worker; this.book=book; this.page=page;
+        tiles=book==null || worker==null?null:new PageTiles<>(book.details,paper.getWidth(),paper.getHeight());
         pageBounds.set(0,0,paper.getWidth(),paper.getHeight());
         history=new HistoryLayer();
         history.update(strokes,paper.getWidth(),paper.getHeight());
         origin=visibleAtMove=covered=strokes.length();
         if(strokes.length()>0) {
-            preview=freeze(paper,history.snapshot());
-            if(preview!=null)prefix=strokes.length();
+            HistoryLayer.Snapshot snapshot=history.snapshot();
+            preview=freeze(paper,snapshot);
+            if(preview!=null) {
+                prefix=strokes.length();
+                if(tiles!=null)frozen=snapshot;
+            }
         }
     }
 
@@ -92,16 +102,16 @@ final class PageLayers {
         if(next==strokes)return;
         boolean append=appended(next);
         if(!append) {
-            revision++; preview=null; prefix=0;
+            revision++; preview=null; frozen=null; prefix=0;
             patches.clear();patchPixels=covered=0;
             origin=visibleAtMove=next.length();
-            dropDetail();
+            if(tiles!=null)tiles.clear();
         }
         strokes=next;
         history.update(next,paper.getWidth(),paper.getHeight());
         if(append)batch();
         if(!append || stableEnd()-prefix>=FLATTEN_AFTER)queueBake(append?620:95);
-        if(!append || detail==null || stableEnd()-detailPrefix>=FLATTEN_AFTER)scheduleDetail();
+        if(!append)scheduleDetail(0);
     }
 
     // Keep the last group vector-sharp at rest, including after an arbitrary
@@ -136,7 +146,7 @@ final class PageLayers {
                 Bitmap image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
                 marks.render(image,s,dx,dy);
                 image.prepareToDraw();
-                built=new Patch(start,end,image,new RectF(-dx/s,-dy/s,(w-dx)/s,(h-dy)/s));
+                built=new Patch(start,end,image,new RectF(-dx/s,-dy/s,(w-dx)/s,(h-dy)/s),s);
             }catch(RuntimeException|OutOfMemoryError ignored){/* retain paths */}
             Patch result=built;
             ui.post(()->{
@@ -151,10 +161,7 @@ final class PageLayers {
     }
 
     private void discardBaked(){
-        // The two backgrounds advance independently. A batch shared by them must
-        // stay until both have caught up or the viewport has changed.
-        int ready=detail==null?prefix:Math.min(prefix,detailPrefix);
-        while(!patches.isEmpty()&&patches.get(0).end<=ready)patchPixels-=patches.remove(0).pixels();
+        while(!patches.isEmpty()&&patches.get(0).end<=prefix)patchPixels-=patches.remove(0).pixels();
         covered=Math.max(covered,prefix);
     }
 
@@ -166,6 +173,7 @@ final class PageLayers {
             Patch patch=patches.get(i);
             if(patch.end>stable)break;
             if(patch.start<start)continue; // A partial overlap must never darken translucent strokes.
+            if(scale>patch.scale*1.05f)continue; // Let the range below replay vectors on zoom-in.
             history.drawRange(canvas,start,patch.start);
             canvas.drawBitmap(patch.ink,null,patch.rect,imagePaint);
             start=patch.end;
@@ -185,11 +193,16 @@ final class PageLayers {
     private void rebuild() {
         bakeScheduled=false;
         if(disposed || building || strokes.length()==0)return;
-        if(covered>=strokes.length()-FLATTEN_AFTER && patches.size()<16 && patchPixels<PATCH_BUDGET
-                && owner instanceof PdfInkView && ((PdfInkView)owner).writing()) {queueBake(360);return;}
+        if(writing()){queueBake(180);return;}
         int token=revision, count=stableEnd();
         if(count<=prefix)return;
         HistoryLayer.Snapshot snapshot=history.snapshot(count);
+        // Capture the appended bounds while idle, before another pen contact can
+        // start. Even a long burst of local writing can leave most cores intact.
+        RectF area=new RectF();
+        if(tiles!=null && (tiles.size()>0 || tiles.busy()) && (prefix>0 || origin==0))
+            history.slice(prefix,count,area);
+        else area.set(pageBounds);
         building=true;
         raster.execute(()->{
             Bitmap result=disposed||revision!=token?null:freeze(paper,snapshot);
@@ -198,12 +211,17 @@ final class PageLayers {
                 if(disposed)return;
                 if(token!=revision) {queueBake(80);return;}
                 if(result!=null) {
+                    if(tiles!=null) {
+                        // Retain unaffected cores. For affected ones replay just the
+                        // missing interval under their clip until a fresh tile lands.
+                        tiles.advance(prefix,count,area.left,area.top,area.right,area.bottom);
+                        frozen=snapshot;
+                    }
                     preview=result; prefix=count;discardBaked();
-                    // Keep the sharp viewport visible while a replacement is prepared.
-                    if(detail!=null && count-detailPrefix>=FLATTEN_AFTER)scheduleDetail();
                     if(stableEnd()-prefix>=FLATTEN_AFTER)queueBake(0);
                     owner.postInvalidateOnAnimation();
                 }
+                scheduleDetail(0);
             });
         });
     }
@@ -211,20 +229,48 @@ final class PageLayers {
     void draw(Canvas canvas,float x,float y,float zoom) {
         if(suspended||left!=x||top!=y||scale!=zoom||viewWidth!=owner.getWidth()||viewHeight!=owner.getHeight()) {
             suspended=false;visibleAtMove=strokes.length();
+            // Coalesce changing pinch scales only. Panning never resets this clock.
+            if(scale>0 && scale!=zoom)zoomReadyAt=SystemClock.uptimeMillis()+32;
             left=x;top=y;scale=zoom;viewWidth=owner.getWidth();viewHeight=owner.getHeight();
-            dropDetail();scheduleDetail();
+            if(tiles!=null)tiles.move(x,y,zoom,viewWidth,viewHeight);
+            scheduleDetail(8);
+            if(stableEnd()-prefix>=FLATTEN_AFTER)queueBake(160);
         }
-        int old=canvas.save();
-        if(detail!=null) {
-            canvas.drawBitmap(detail,detailX,detailY,imagePaint);
+        tileBounds.set(x,y,x+paper.getWidth()*zoom,y+paper.getHeight()*zoom);
+        canvas.drawBitmap(preview!=null?preview:paper,null,tileBounds,imagePaint);
+        if(tiles!=null && tiles.active()) {
+            drawTiles(canvas,false);
+            drawTiles(canvas,true);
+        }
+        // Preview and every opaque core now contain exactly [0,prefix).
+        // Paint the live suffix once, even for translucent strokes crossing seams.
+        if(prefix<strokes.length()) {
+            int old=canvas.save();
             canvas.translate(x,y);canvas.scale(zoom,zoom);
-            drawSuffix(canvas,detailPrefix);
-        } else {
-            canvas.translate(x,y);canvas.scale(zoom,zoom);
-            canvas.drawBitmap(preview!=null?preview:paper,null,pageBounds,imagePaint);
             drawSuffix(canvas,prefix);
+            canvas.restoreToCount(old);
         }
-        canvas.restoreToCount(old);
+    }
+
+    private void drawTiles(Canvas canvas,boolean exact) {
+        for(int i=0;i<tiles.size();i++) {
+            PageTiles.Entry<Bitmap> e=tiles.drawable(i,exact);
+            if(e==null)continue;
+            PageTiles.Tile t=e.tile;
+            int save=canvas.save();
+            if(canvas.clipRect(left+t.left*scale,top+t.top*scale,left+t.right*scale,top+t.bottom*scale)) {
+                // At native scale the source and destination rectangles are
+                // identical in size, with integer edges in view pixels.
+                float x=t.imageX(left,scale),y=t.imageY(top,scale),ratio=scale/t.scale;
+                tileBounds.set(x,y,x+t.width*ratio,y+t.height*ratio);
+                canvas.drawBitmap(e.image,null,tileBounds,ratio==1?null:imagePaint);
+                if(e.prefix<prefix) {
+                    canvas.translate(left,top);canvas.scale(scale,scale);
+                    history.drawRange(canvas,e.prefix,prefix);
+                }
+            }
+            canvas.restoreToCount(save);
+        }
     }
 
     void drawEditing(Canvas canvas,float x,float y,float zoom,InkSelection selection,
@@ -239,57 +285,73 @@ final class PageLayers {
     }
 
     private final Runnable refine=this::requestDetail;
-    private void dropDetail() {
-        viewRevision++; detail=null; detailPrefix=0; ui.removeCallbacks(refine);
-        detailScheduled=false;discardBaked();
+    private boolean writing() {
+        return owner instanceof PdfInkView && ((PdfInkView)owner).writing();
     }
-    private void scheduleDetail() {
-        if(book==null||disposed||suspended||scale<=0||viewWidth<=0||viewHeight<=0)return;
-        if(detailScheduled)return;
+
+    private void scheduleDetail(int delay) {
+        if(tiles==null || !tiles.active() || disposed || suspended || tiles.busy() || detailScheduled)return;
         detailScheduled=true;
-        ui.postDelayed(refine,detail==null?190:620);
+        ui.postDelayed(refine,delay);
     }
+
     private void requestDetail() {
         detailScheduled=false;
-        if(disposed||suspended||requestPending||(detail!=null && stableEnd()-detailPrefix<FLATTEN_AFTER))return;
-        if(owner instanceof PdfInkView && ((PdfInkView)owner).writing()) {scheduleDetail();return;}
-        // One screen is shared between the visible pages. Only allocate the actual
-        // intersection, aligned to display pixels, even in portrait or at fit-page zoom.
-        int token=viewRevision, count=stableEnd();
-        int ix=Math.max(0,(int)Math.floor(left)),iy=Math.max(0,(int)Math.floor(top));
-        int w=Math.min(viewWidth,(int)Math.ceil(left+scale*paper.getWidth()))-ix;
-        int h=Math.min(viewHeight,(int)Math.ceil(top+scale*paper.getHeight()))-iy;
-        if(w<=0||h<=0||(long)w*h>DETAIL_LIMIT)return;
-        float s=scale,x=left-ix,y=top-iy;
-        HistoryLayer.Snapshot marks=history.snapshot(count);
-        requestPending=true;
-        pdfWorker.execute(()->{
-            Bitmap tile=null;
-            if(!disposed && token==viewRevision) {
-                try {
-                    tile=book.viewport(page,w,h,s*paper.getWidth(),s*paper.getHeight(),x,y);
-                } catch(IOException | RuntimeException | OutOfMemoryError ignored) { /* keep preview */ }
-            }
-            final Bitmap target=tile;
+        if(disposed || suspended || !tiles.active() || tiles.busy())return;
+        if(writing()){scheduleDetail(80);return;}
+        long wait=zoomReadyAt-SystemClock.uptimeMillis();
+        if(wait>0){scheduleDetail((int)wait);return;}
+        // Following a replacement, let the new prefix arrive before rasterizing
+        // a PDF-only tile that would immediately need to be replaced.
+        if(prefix==0 && origin>0 && (building || bakeScheduled))return;
+        if(tiles.full()){scheduleDetail(20);return;}
+        PageTiles.Job job=tiles.begin(prefix);
+        if(job==null)return;
+        HistoryLayer.Snapshot marks=frozen;
+        try {
+            // A single small unit at a time on the document's serial executor.
+            // No PDF work, snapshot copying or tile replay on the pen/patch queue.
+            pdfWorker.execute(()->renderTile(job,marks));
+        } catch(java.util.concurrent.RejectedExecutionException rejected) {
+            tiles.finish(job);
+        }
+    }
+
+    private void renderTile(PageTiles.Job job,HistoryLayer.Snapshot marks) {
+        PageTiles.Tile tile=job.tile;
+        Bitmap target=null;
+        if(!job.cancelled)try {
+            target=book.tile(page,tile,paper.getWidth(),paper.getHeight());
+            if(!job.cancelled && marks!=null)marks.render(target,tile.scale,tile.dx,tile.dy);
+            if(!job.cancelled)target.prepareToDraw();
+        } catch(IOException | RuntimeException | OutOfMemoryError failure) {
+            if(target!=null)target.recycle();
+            target=null;
+        }
+        if(job.cancelled && target!=null){target.recycle();target=null;}
+        Bitmap result=target;
+        ui.post(()->acceptTile(job,result));
+    }
+
+    private void acceptTile(PageTiles.Job job,Bitmap result) {
+        if(result!=null && !tiles.publish(job,result,result.getAllocationByteCount(),prefix)) {
+            // The page can change after the worker posts. This image has never
+            // been displayed. Keep its reservation until the worker frees it.
             raster.execute(()->{
-                Bitmap ready=null;
-                if(target!=null&&!disposed&&token==viewRevision) {
-                    try {marks.render(target,s,x,y);target.prepareToDraw();ready=target;}
-                    catch(RuntimeException | OutOfMemoryError ignored) { /* keep preview */ }
-                }
-                final Bitmap result=ready;
-                ui.post(()->{
-                    requestPending=false;
-                    if(disposed)return;
-                    if(token!=viewRevision){scheduleDetail();return;}
-                    if(result!=null){
-                        detail=result;detailX=ix;detailY=iy;detailPrefix=count;discardBaked();
-                        if(stableEnd()-count>=FLATTEN_AFTER)scheduleDetail();
-                        owner.postInvalidateOnAnimation();
-                    }
-                });
+                result.recycle();
+                ui.post(()->finishTile(job,job.cancelled || job.prefix!=prefix));
             });
-        });
+            return;
+        }
+        if(result!=null)owner.postInvalidateOnAnimation();
+        // A failed allocation or render leaves the preview intact. Don't spin
+        // on a bad cell; the next movement or content change can retry.
+        finishTile(job,result!=null || job.cancelled);
+    }
+
+    private void finishTile(PageTiles.Job job,boolean more) {
+        tiles.finish(job);
+        if(more)scheduleDetail(0);
     }
 
     void candidates(float x, float y, float radius, java.util.BitSet out) {
@@ -302,11 +364,15 @@ final class PageLayers {
     }
 
     void suspend(){
-        if(!suspended){suspended=true;dropDetail();}
+        if(suspended)return;
+        suspended=true;
+        if(tiles!=null)tiles.suspend();
+        ui.removeCallbacks(refine);detailScheduled=false;
     }
 
     void dispose() {
-        disposed=true; revision++;dropDetail();ui.removeCallbacks(bake);
-        preview=null; patches.clear();history.clear();
+        disposed=true; revision++;suspend();ui.removeCallbacks(bake);
+        if(tiles!=null)tiles.clear();
+        frozen=null;preview=null;patches.clear();history.clear();
     }
 }
