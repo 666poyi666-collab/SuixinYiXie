@@ -8,8 +8,8 @@ android {
         applicationId 'local.poyi.handnote'
         minSdk 26
         targetSdk 36
-        versionCode 4
-        versionName '0.4.0'
+        versionCode 5
+        versionName '0.5.0'
     }
 }
 
@@ -26,4 +26,13 @@ if (project.hasProperty('handnoteAsciiBuild')) {
 tasks.withType(Test).configureEach {
     inputs.property('fixtures', System.getenv('HANDNOTE_TEST_DIR') ?: '')
     if (System.getenv('HANDNOTE_TEST_DIR')) outputs.upToDateWhen { false }
+}
+
+if (project.hasProperty('sxxyMeasure')) {
+    android.defaultConfig.applicationId 'local.poyi.handnote.measure'
+    android.sourceSets.debug {
+        manifest.srcFile 'src/bench/AndroidManifest.xml'
+        java.srcDir 'src/bench/java'
+        assets.srcDir '../build/perf-input'
+    }
 }

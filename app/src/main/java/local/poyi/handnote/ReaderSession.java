@@ -88,6 +88,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
                 int index=Math.max(0,Math.min(count-1,requested));
                 InkStore.Page loaded=next.load(index+1);
                 Bitmap bitmap=candidate.render(index,0);
+                PageLayers prepared=new PageLayers(inkView,bitmap,loaded.strokes,io,candidate,index);
                 if(switching) { closeBook(); book=candidate; }
                 mainHandler.post(()->{
                     if(destroyed) return;
@@ -99,7 +100,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
                     currentPage=index; pageCount=count; document=entry; store=next;
                     edits=loaded; dirty=loaded.strokes!=loaded.base;
                     busy=false; undo.clear(); redo.clear(); buttons();
-                    inkView.setPage(bitmap,edits.strokes,index+1,count);
+                    inkView.bind(bitmap,edits.strokes,prepared);
                     inkView.setEnabled(true);
                     screen.render(entry,index,count);
                     prefs.edit().putInt("page:"+entry.id,index).putInt("total:"+entry.id,count)
@@ -142,7 +143,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
     private String shortError(Exception e) { return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage(); }
     private void closeBook() { if(book!=null) { book.close(); book=null; } }
     void close() {
-        destroyed=true; mainHandler.removeCallbacksAndMessages(null); io.execute(this::closeBook);
+        destroyed=true; inkView.releasePage(); mainHandler.removeCallbacksAndMessages(null); io.execute(this::closeBook);
     }
 
     @Override public void onStrokeCommitted(JSONObject stroke) {
@@ -221,7 +222,9 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
                             enqueueSave();
                             return;
                         }
-                        edits = saved; dirty = false;
+                        // Preserve the existing immutable object identities after a byte-equivalent save.
+                        edits = external?saved:new InkStore.Page(snapshot.strokes,snapshot.strokes,true);
+                        dirty = false;
                         if (external && inkView.writing()) inkView.rebaseErase(snapshot.strokes, saved.strokes);
                         else if (external) inkView.setStrokes(saved.strokes);
                         showStatus(external ? "已合并" : "已保存");

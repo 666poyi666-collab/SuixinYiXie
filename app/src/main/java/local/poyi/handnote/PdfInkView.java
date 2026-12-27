@@ -4,7 +4,6 @@ import android.content.Context;
 import android.graphics.*;
 import android.view.*;
 import org.json.*;
-import java.util.ArrayList;
 import java.util.UUID;
 
 final class PdfInkView extends View {
@@ -26,7 +25,8 @@ final class PdfInkView extends View {
     boolean markerSelected(){return !active.fountain();}
     String penName(){return active.kind.name;}
     interface Callback { void onStrokeCommitted(JSONObject stroke); void onPageReplaced(JSONArray strokes); }
-    private final Paint bitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+    private PageLayers layers;
+    private final LiveFountain fountain=new LiveFountain();
     private final Paint inkPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Callback callback;
     private final ScaleGestureDetector scaleDetector;
@@ -38,7 +38,7 @@ final class PdfInkView extends View {
     private int penId = -1;
     private final Path live = new Path();
     private float firstX, firstY;
-    private final ArrayList<Path> paths = new ArrayList<>();
+
     boolean writing() { return penId != -1; }
     void rebaseErase(JSONArray original, JSONArray saved) throws Exception {
         if (erasing) {
@@ -74,13 +74,19 @@ final class PdfInkView extends View {
                 settings.getFloat("widthPEN",1.5f),1);
         marker=new PenProfile(PenProfile.Kind.HIGHLIGHTER,settings.getInt("colorMARKER",0xffffbf19),
                 settings.getFloat("widthMARKER",14f),1);
-        setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        // HWUI is enabled by the app. Do not allocate a second full-screen hardware layer on each invalidation.
         scaleDetector = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            private float focusX,focusY;
+            @Override public boolean onScaleBegin(ScaleGestureDetector detector) {
+                focusX=detector.getFocusX();focusY=detector.getFocusY();return true;
+            }
             @Override public boolean onScale(ScaleGestureDetector detector) {
                 float previous=zoom;
                 zoom=Math.max(0.6f,Math.min(5f,zoom*detector.getScaleFactor()));
-                float x=detector.getFocusX()-getWidth()/2f, y=detector.getFocusY()-getHeight()/2f;
-                offsetX=x-(x-offsetX)*zoom/previous; offsetY=y-(y-offsetY)*zoom/previous;
+                float x=focusX-getWidth()/2f, y=focusY-getHeight()/2f;
+                focusX=detector.getFocusX();focusY=detector.getFocusY();
+                offsetX=focusX-getWidth()/2f-(x-offsetX)*zoom/previous;
+                offsetY=focusY-getHeight()/2f-(y-offsetY)*zoom/previous;
                 clampOffset(); invalidate(); return true;
             }
         });
@@ -92,13 +98,24 @@ final class PdfInkView extends View {
         if(mode!=Mode.ERASER)active=mode==Mode.PEN?pen:marker;
     }
     void setPage(Bitmap bitmap, JSONArray strokes, int pageNumber, int pageCount) {
-        this.bitmap = bitmap; pendingY=-1; alignTop=true; paths.clear(); setStrokes(strokes);
-        zoom = 1f; offsetX = offsetY = 0; requestLayout(); invalidate();
+        JSONArray page=strokes==null?new JSONArray():strokes;
+        bind(bitmap,page,bitmap==null?null:new PageLayers(this,bitmap,page,null,null,0));
+    }
+    void bind(Bitmap next,JSONArray page,PageLayers prepared) {
+        releasePage();
+        bitmap=next;strokes=page;layers=prepared;
+        pendingY=-1;alignTop=true;zoom=1f;offsetX=offsetY=0;
+        requestLayout();invalidate();
+    }
+    void releasePage() {
+        if(layers!=null)layers.dispose();
+        layers=null;bitmap=null;penId=-1;currentPoints=beforeErase=null;
+        contact=null;live.rewind();fountain.reset();fingerPanning=false;
     }
     void setStrokes(JSONArray next) {
-        if (strokes == next && paths.size()>0) return;
-        strokes = next == null ? new JSONArray() : next;
-        paths.clear();
+        if(strokes==next)return;
+        strokes=next==null?new JSONArray():next;
+        if(layers!=null)layers.update(strokes);
         invalidate();
     }
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) { super.onSizeChanged(width, height, oldWidth, oldHeight);
@@ -147,69 +164,24 @@ final class PdfInkView extends View {
         inkPaint.setStyle(Paint.Style.FILL);
         inkPaint.setColor(0x160f2342);
         canvas.drawRect(x-dp(1),y+dp(2),x+contentW+dp(1),y+contentH+dp(3),inkPaint);
-        canvas.save(); canvas.translate(x, y); canvas.scale(scale, scale); canvas.drawBitmap(bitmap, 0, 0, bitmapPaint);
-        drawStrokes(canvas);
-        if (currentPoints != null && currentPoints.length() > 0) {
-            inkPaint.setColor(contact.pen.color); inkPaint.setAlpha(contact.pen.fountain()?255:82);
-            if(contact.pen.fountain()) {
-                live.reset();
-                InkV3Adapter.build(currentPoints,contact.pen.width,pageHeightU(),false)
-                        .draw(new InkPainter(live,bitmap.getWidth()/1000.0));
-                inkPaint.setStyle(Paint.Style.FILL);
-                canvas.drawPath(live,inkPaint);
-            } else {
-            inkPaint.setStrokeWidth(Math.max(1.2f, bitmap.getWidth() * contact.pen.width / 1000f));
-            inkPaint.setStrokeCap(Paint.Cap.ROUND); inkPaint.setStrokeJoin(Paint.Join.ROUND);
+        layers.draw(canvas,x,y,scale);
+        if(currentPoints==null || currentPoints.length()==0 || contact==null)return;
+        int old=canvas.save();
+        canvas.translate(x,y);canvas.scale(scale,scale);
+        inkPaint.setColor(contact.pen.color);
+        if(contact.pen.fountain()) {
+            inkPaint.setAlpha(255);
+            inkPaint.setStyle(Paint.Style.FILL);
+            fountain.draw(canvas,inkPaint,currentPoints,contact.pen.width,bitmap.getWidth(),bitmap.getHeight(),scale);
+        } else {
+            inkPaint.setAlpha(82);
+            inkPaint.setStrokeWidth(Math.max(1.2f,bitmap.getWidth()*contact.pen.width/1000f));
+            inkPaint.setStrokeCap(Paint.Cap.ROUND);inkPaint.setStrokeJoin(Paint.Join.ROUND);
             inkPaint.setStyle(Paint.Style.STROKE);
-            if (currentPoints.length() == 1) canvas.drawPoint(firstX, firstY, inkPaint);
-            else canvas.drawPath(live, inkPaint);
-            }
+            if(currentPoints.length()==1)canvas.drawPoint(firstX,firstY,inkPaint);
+            else canvas.drawPath(live,inkPaint);
         }
-        canvas.restore();
-    }
-
-    private double pageHeightU(){return 1000.0*bitmap.getHeight()/bitmap.getWidth();}
-    private void drawStrokes(Canvas canvas) {
-        for (int i = 0; i < strokes.length(); i++) {
-            JSONObject stroke = strokes.optJSONObject(i); if (stroke == null) continue;
-            JSONArray points = stroke.optJSONArray("p"); if (points == null || points.length() == 0) continue;
-            try { inkPaint.setColor(Color.parseColor(stroke.optString("c", "#2457D6"))); }
-            catch (Exception e) { inkPaint.setColor(Color.BLUE); }
-            inkPaint.setAlpha("highlighter".equals(stroke.optString("t", "")) ? 82 : 235);
-            float width = (float) stroke.optDouble("w", 2.0) * bitmap.getWidth() / 1000f;
-            inkPaint.setStyle(Paint.Style.STROKE); inkPaint.setStrokeWidth(Math.max(1.2f, width));
-            inkPaint.setStrokeCap(Paint.Cap.ROUND); inkPaint.setStrokeJoin(Paint.Join.ROUND);
-            while (paths.size() <= i) paths.add(null);
-            Path cached = paths.get(i);
-            if(InkV3Adapter.fountain(stroke)) {
-                if(cached==null) {
-                    cached=new Path();
-                    InkV3Adapter.build(points,stroke.optDouble("w",1.5),pageHeightU(),true)
-                            .draw(new InkPainter(cached,bitmap.getWidth()/1000.0));
-                    paths.set(i,cached);
-                }
-                inkPaint.setStyle(Paint.Style.FILL);inkPaint.setAlpha(255);
-                canvas.drawPath(cached,inkPaint);
-                continue;
-            }
-            if (cached == null) {
-                cached = new Path();
-                for (int p = 0; p < points.length(); p++) {
-                    JSONArray point = points.optJSONArray(p);
-                    if (point == null || point.length() < 2) continue;
-                    float x = (float)point.optDouble(0) * bitmap.getWidth();
-                    float y = (float)point.optDouble(1) * bitmap.getHeight();
-                    if (p == 0) cached.moveTo(x,y); else cached.lineTo(x,y);
-                }
-                paths.set(i,cached);
-            }
-            if (points.length() == 1) {
-                JSONArray point = points.optJSONArray(0);
-                if (point != null) canvas.drawPoint((float)point.optDouble(0)*bitmap.getWidth(),
-                        (float)point.optDouble(1)*bitmap.getHeight(), inkPaint);
-            } else canvas.drawPath(cached,inkPaint);
-        }
-        inkPaint.setAlpha(255);
+        canvas.restoreToCount(old);
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
@@ -227,7 +199,7 @@ final class PdfInkView extends View {
             else {
                 updateScale();
                 contact=new InkContact(penId,strokeStart,active.capture(bitmap.getWidth()*baseScale*zoom/1000.0));
-                live.reset(); currentPoints = contact.samples;
+                fountain.reset(); live.rewind(); currentPoints = contact.samples;
             }
         }
         if (writing()) {
@@ -260,13 +232,18 @@ final class PdfInkView extends View {
                         if(stroke!=null) callback.onStrokeCommitted(stroke);
                     } catch (JSONException e) { android.widget.Toast.makeText(getContext(),"笔迹创建失败",1).show(); }
                 }
-                contact=null; currentPoints = null;
+                fountain.reset(); contact=null; currentPoints = null;
                 getParent().requestDisallowInterceptTouchEvent(false);
             }
             invalidate(); return true;
         }
         scaleDetector.onTouchEvent(event);
-        if (event.getPointerCount() > 1) fingerPanning = false;
+        if(event.getPointerCount()>1) fingerPanning=false;
+        if(action==MotionEvent.ACTION_POINTER_UP && event.getPointerCount()==2) {
+            int remaining=1-index;
+            lastFingerX=event.getX(remaining);lastFingerY=event.getY(remaining);
+            fingerPanning=true;return true;
+        }
         if (action == MotionEvent.ACTION_DOWN && event.getPointerCount() == 1) {
             lastFingerX = event.getX(); lastFingerY = event.getY(); fingerPanning = true; return true;
         }
@@ -293,19 +270,26 @@ final class PdfInkView extends View {
         float left = (getWidth() - contentW) / 2f + offsetX, top = (getHeight() - contentH) / 2f + offsetY;
         return new float[]{(x - left) / (bitmap.getWidth() * scale), (y - top) / (bitmap.getHeight() * scale)};
     }
-    private void eraseAt(float x, float y) {
-        if (bitmap == null || x < 0 || x > 1 || y < 0 || y > 1) return;
-        float radius = 18f / bitmap.getWidth(); JSONArray kept = new JSONArray(); boolean removed = false;
-        for (int i = 0; i < strokes.length(); i++) {
-            JSONObject stroke = strokes.optJSONObject(i); boolean hit = false;
-            JSONArray points = stroke == null ? null : stroke.optJSONArray("p");
-            if (points != null) for (int p = 0; p < points.length(); p++) {
-                JSONArray point = points.optJSONArray(p);
-                if (point != null && Math.hypot(point.optDouble(0) - x, point.optDouble(1) - y) <= radius) { hit = true; break; }
+    private final java.util.BitSet hits=new java.util.BitSet();
+    private void eraseAt(float x,float y) {
+        if(bitmap==null||x<0||x>1||y<0||y>1)return;
+        float radius=18f/bitmap.getWidth();
+        layers.candidates(x,y,radius,hits);
+        if(hits.isEmpty())return;
+        for(int i=hits.nextSetBit(0);i>=0;i=hits.nextSetBit(i+1)) {
+            JSONObject stroke=strokes.optJSONObject(i);
+            JSONArray points=stroke==null?null:stroke.optJSONArray("p");
+            boolean hit=false;
+            if(points!=null)for(int p=0;p<points.length();p++) {
+                JSONArray pt=points.optJSONArray(p);
+                if(pt!=null && Math.hypot(pt.optDouble(0)-x,pt.optDouble(1)-y)<=radius){hit=true;break;}
             }
-            if (!hit && stroke != null) kept.put(stroke); else removed = true;
+            if(!hit)hits.clear(i);
         }
-        if (removed) setStrokes(kept);
+        if(hits.isEmpty())return;
+        JSONArray kept=new JSONArray();
+        for(int i=0;i<strokes.length();i++)if(!hits.get(i))kept.put(strokes.opt(i));
+        setStrokes(kept);
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 }

@@ -43,8 +43,24 @@ final class FountainV2 {
         Geometry(int n) {
             x=new double[n]; y=new double[n]; pressure=new double[n]; local=new double[n]; width=new double[n]; source=new int[n];
         }
+        Geometry(Geometry g,int n) {
+            x=Arrays.copyOf(g.x,n); y=Arrays.copyOf(g.y,n); pressure=Arrays.copyOf(g.pressure,n);
+            local=Arrays.copyOf(g.local,n); width=Arrays.copyOf(g.width,n); source=Arrays.copyOf(g.source,n);
+        }
+        void retain(int from,int count) {
+            System.arraycopy(x,from,x,0,count);
+            System.arraycopy(y,from,y,0,count);
+            System.arraycopy(width,from,width,0,count);
+            System.arraycopy(local,from,local,0,count);
+            System.arraycopy(pressure,from,pressure,0,count);
+            System.arraycopy(source,from,source,0,count);
+        }
         void draw(Sink out) {
-            for(int i=0;i<x.length;i++) {
+            draw(out,0,x.length);
+        }
+        // A point owns its circle and the incoming quad, including at a chunk boundary.
+        void draw(Sink out,int from,int to) {
+            for(int i=from;i<to;i++) {
                 double r=width[i]/2; out.circle(x[i],y[i],r);
                 if(i==0) continue;
                 double dx=x[i]-x[i-1], dy=y[i]-y[i-1], len=Math.hypot(dx,dy);
@@ -55,7 +71,16 @@ final class FountainV2 {
             }
         }
     }
-    private static double dist(Sample a,Sample b){return Math.hypot(a.x-b.x,a.y-b.y);}
+    static double dist(Sample a,Sample b){return Math.hypot(a.x-b.x,a.y-b.y);}
+    static final double SAME_POINT=1e-8;
+    static final int MAX_TAPER=8;
+    static double taperSpan(int n){return Math.min((double)MAX_TAPER,(n-1)*.3);}
+    static boolean jump(Sample prev,Sample p,double distance){
+        return distance>220 && p.ms-prev.ms<=16;
+    }
+    static boolean returnsTo(Sample prev,Sample p,Sample next){
+        return next.ms>=p.ms && next.ms-p.ms<=16 && dist(next,prev)<24;
+    }
     private static double fade(double t) { t=unit(t);return 1-t*t*(3-2*t); }
 
     // Local policy: preserve raw records in the adapter. Only drop a clearly isolated excursion from geometry.
@@ -69,27 +94,33 @@ final class FountainV2 {
             time=p.ms;
             if(!points.isEmpty()) {
                 Sample prev=points.get(points.size()-1);
-                if(j+1<input.size() && dist(p,prev)>220 && p.ms-prev.ms<=16) {
-                    Sample next=input.get(j+1);
-                    if(next.ms>=p.ms&&next.ms-p.ms<=16&&dist(next,prev)<24) continue;
-                }
-                if(dist(p,prev)<1e-8) {
+                double distance=dist(p,prev);
+                if(j+1<input.size() && jump(prev,p,distance) && returnsTo(prev,p,input.get(j+1))) continue;
+                if(distance<SAME_POINT) {
                     if(p.p>prev.p) {points.set(points.size()-1,p);indices[points.size()-1]=j;}
                     continue;
                 }
             }
             indices[points.size()]=j;points.add(p);
         }
-        int n=points.size(), window=window(c.smooth);
+        int n=points.size();
         Geometry g=new Geometry(n);
-        for(int i=0;i<n;i++) {
+        System.arraycopy(indices,0,g.source,0,n);
+        compute(points,c,finalStroke,g,0,0);
+        return g;
+    }
+
+    // Input has already been filtered. Both replay and preview use exactly the same arithmetic.
+    static void compute(List<Sample> points,Config c,boolean finalStroke,Geometry g,int from,int base) {
+        int n=points.size(), window=window(c.smooth);
+        for(int i=from;i<n;i++) {
             Sample p=points.get(i), prev=points.get(Math.max(0,i-1));
-            g.source[i]=indices[i]; g.pressure[i]=p.p; g.x[i]=p.x; g.y[i]=p.y;
+            g.pressure[i]=p.p; g.x[i]=p.x; g.y[i]=p.y;
             g.local[i]=localWidth(c,p.p,dist(p,prev));
             double w=g.local[i];
-            if(n>=5) {
-                double span=Math.min(8.0,(n-1)*.3);
-                w*=1-c.start*fade(i/span);
+            if(base+n>=5) {
+                double span=taperSpan(base+n);
+                w*=1-c.start*fade((base+i)/span);
                 if(finalStroke)w*=1-c.end*fade((n-1-i)/span);
             }
             g.width[i]=Math.max(c.min,w);
@@ -110,6 +141,5 @@ final class FountainV2 {
             double f=Math.min(.75,1.25/Math.max(1e-9,Math.hypot(ax,ay)));
             g.x[i]+=f*ax;g.y[i]+=f*ay;
         }
-        return g;
     }
 }
