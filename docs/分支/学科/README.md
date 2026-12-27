@@ -1,14 +1,16 @@
 # 六科学科中心
 
-[分支导航](../README.md) · SUB-01 · [原入口方案](../../subject-entry/README.md)
+[分支导航](../README.md) · SUB-01、SUB-02、SUB-03 · [原入口方案](../../subject-entry/README.md)
 
 ## [0.8.0 平板预览](../../验证/0.8.0.md)
 
 五科通过构建时选取原网页模块和 CSS 复用。使用应用内置资源和授权目录资料，禁止外网、文件访问及网页直接写回。网页右上角进入同科学习台，切换时不移交网页临时答案。物理沿用讲义、笔记。源码有变化需重审文件清单，不能把学习库脚本交给 WebView 执行。
 
-书库和阅读页共用一个入口。当前数据来自已授权目录下的本地文件，索引构建见 [VaultIndex](../../../app/src/main/java/local/poyi/handnote/VaultIndex.java)，筛选与定位见 [SubjectCatalog](../../../app/src/main/java/local/poyi/handnote/SubjectCatalog.java)，面板见 [SubjectPanel](../../../app/src/main/java/local/poyi/handnote/SubjectPanel.java)。
+在「设置 → 学科插件」按科切换书库入口。网页和原生学习台的职责见[架构与数据](../../架构与数据.md)。修改电脑组件后先审查[转换范围](../../../tools/subject-web/convert.mjs)，再按[构建与验证](../../构建与验证.md)核对打包内容，运行[合成交互测试](../../../tools/subject-web/smoke.mjs)。
 
-## 0.7.0 学习台
+从书库或阅读页均可进入原生学科中心。当前数据来自已授权目录下的本地文件，索引构建见 [VaultIndex](../../../app/src/main/java/local/poyi/handnote/VaultIndex.java)，筛选与定位见 [SubjectCatalog](../../../app/src/main/java/local/poyi/handnote/SubjectCatalog.java)，面板见 [SubjectPanel](../../../app/src/main/java/local/poyi/handnote/SubjectPanel.java)。
+
+## 原生学习台 · 自 0.7.0 起
 
 - [数学](数学.md)　错题、手写重做、历史回看、评分、订正、错因和记忆卡。练习纸单独保存草稿，核对原讲义不变。
 - [语文](语文.md)　篇目与分段背诵、主动揭晓、本人评分和排期。分别核对首次学习与复习的日界线。
