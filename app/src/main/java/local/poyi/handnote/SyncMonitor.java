@@ -1,0 +1,121 @@
+package local.poyi.handnote;
+
+import android.content.*;
+import android.net.Uri;
+import android.os.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Observer for one granted folder. Disk work is off the UI and ink queues, in save order. */
+final class SyncMonitor {
+    private static final ExecutorService wire=Executors.newSingleThreadExecutor();
+    private static final Handler ui=new Handler(Looper.getMainLooper());
+    private final SharedPreferences prefs;
+    private final VaultFiles files;
+    private final String device;
+    private final Runnable render;
+    private final Runnable poll=()->request(null,null);
+    private boolean closed,foreground,wantPoll,busy;
+    private long generation;
+    private int rounds;
+    long lastCheck;
+    ReceiptBook book=new ReceiptBook();
+    LinkCheck link;
+    String issue="";
+    boolean available,waitingToWrite,checkPublished;
+    SyncMonitor(Context app,Uri tree,Runnable render) {
+        this.render=render;
+        files=new VaultFiles(app.getApplicationContext().getContentResolver(),tree);
+        String id=UUID.nameUUIDFromBytes(tree.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        prefs=app.getSharedPreferences("receipts-"+id,Context.MODE_PRIVATE);
+        device=prefs.getString("client",UUID.randomUUID().toString().replace("-","").substring(0,24));
+        prefs.edit().putString("client",device).apply();
+    }
+    void close(){closed=true;ui.removeCallbacks(poll);}
+    void foreground(boolean active){
+        foreground=active;ui.removeCallbacks(poll);
+        if(active&&!closed)check();
+    }
+    void check(){rounds=0;request(null,null);}
+    void roundTrip(){
+        if(closed)return;
+        if(link!=null&&link.waiting(System.currentTimeMillis())&&issue.isEmpty()){ check();return; }
+        link=LinkCheck.start(System.currentTimeMillis());checkPublished=false;rounds=0;
+        request(null,link);render.run();
+    }
+    boolean checking(){return busy;}
+    void saved(Uri tree,String path,int page,String revision){
+        if(!files.tree.equals(tree)||revision==null||revision.isEmpty())return;
+        ReceiptBook.Stamp stamp=new ReceiptBook.Stamp(path,revision,page,System.currentTimeMillis());
+        if(!stamp.valid())return;
+        rounds=0;book.put(stamp);waitingToWrite=true;
+        if(!closed)render.run();
+        request(stamp,null);
+    }
+    private void request(ReceiptBook.Stamp stamp,LinkCheck manual) {
+        ui.removeCallbacks(poll);
+        if(stamp==null&&manual==null&&(closed||busy)){wantPoll=!closed;return;}
+        wantPoll=false;busy=true;
+        long serial=++generation;
+        wire.execute(()->{
+            ReceiptBook next=new ReceiptBook();
+            LinkCheck check=LinkCheck.restore(prefs.getString("check",null));
+            String problem="";
+            boolean found=false;
+            try {
+                next=ReceiptBook.parse(prefs.getString("outbox",""));
+                next.accept(prefs.getString("verified",""));
+                if(stamp!=null){
+                    next.put(stamp);
+                    if(!prefs.edit().putString("outbox",next.payload()).putBoolean("unsent",true).commit())
+                        throw new java.io.IOException("未能暂存回执请求");
+                }
+                if(manual!=null){
+                    check=manual;
+                    if(!prefs.edit().putString("check",check.encode()).putBoolean("publishCheck",true).commit())
+                        throw new java.io.IOException("未能暂存链路检测");
+                }
+                boolean send=prefs.getBoolean("unsent",false),test=prefs.getBoolean("publishCheck",false);
+                Uri folder=files.reviewFolder(send||test);
+                if(folder==null)problem="暂未找到电脑端 PDF 直写回执目录，请检查仓库同步。";
+                else{
+                    found=true;
+                    if(send&&!next.records.isEmpty()){
+                        files.request(folder,device,"request",next.payload());
+                        prefs.edit().putBoolean("unsent",false).apply();
+                    }
+                    if(check!=null&&!check.replied()){
+                        if(test&&check.waiting(System.currentTimeMillis())){
+                            files.request(folder,device,"check",check.request());
+                            prefs.edit().putBoolean("publishCheck",false).apply();
+                        }
+                        check=check.accept(files.read(files.child(folder,device+".reply.json",false),2048),System.currentTimeMillis());
+                        if(check.replied())prefs.edit().putString("check",check.encode()).apply();
+                    }
+                    if(!next.records.isEmpty()){
+                        next.accept(files.read(files.child(folder,device+".receipt.json",false),32768));
+                        String verified=next.confirmations();
+                        if(!verified.equals(prefs.getString("verified","")))prefs.edit().putString("verified",verified).apply();
+                    }
+                }
+            } catch(Exception failure){
+                problem="暂时无法核对电脑回执，请检查目录权限和同步应用。";
+            }
+            ReceiptBook result=next;String message=problem;boolean ok=found;
+            boolean waiting=prefs.getBoolean("unsent",false),sent=!prefs.getBoolean("publishCheck",false);
+            LinkCheck state=check;
+            ui.post(()->{
+                if(closed||serial!=generation)return;
+                lastCheck=System.currentTimeMillis();book=result;link=state;
+                checkPublished=sent;waitingToWrite=waiting;
+                issue=message;available=ok;busy=false;
+                render.run();
+                if(!foreground)return;
+                if(wantPoll)ui.postDelayed(poll,80);
+                else if(link!=null&&link.waiting(lastCheck))ui.postDelayed(poll,2200);
+                else if((book.pending()>0||!book.records.isEmpty()&&rounds<4)&&rounds++<12)
+                    ui.postDelayed(poll,rounds<5?2000:10000);
+            });
+        });
+    }
+}

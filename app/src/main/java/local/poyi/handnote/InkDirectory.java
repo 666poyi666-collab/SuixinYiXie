@@ -127,7 +127,17 @@ final class InkDirectory {
         return strokes;
     }
 
+    String revision() {
+        if(revision==null||revision.end-revision.begin!=34)return null;
+        String name=new String(bytes,revision.begin+1,32,StandardCharsets.UTF_8);
+        return name.matches("[0-9a-f]{32}")?name:null;
+    }
+
     byte[] rewrite(int page, JSONArray edited)throws Exception{
+        return rewrite(page,edited,UUID.randomUUID().toString().replace("-",""));
+    }
+    byte[] rewrite(int page, JSONArray edited,String newRevision)throws Exception{
+        if(!newRevision.matches("[a-f0-9]{32}"))throw new IOException("无效笔迹版本");
         if(page<1)throw new IOException("无效页码");
         InkPage.validatePage(edited);
         String replacement=edited.toString();
@@ -137,7 +147,7 @@ final class InkDirectory {
             dest=new Span(insert,insert);
             replacement=(pages.isEmpty()?"":",")+"\""+page+"\":"+replacement;
         }
-        String revisionText="\""+UUID.randomUUID().toString().replace("-","")+"\"";
+        String revisionText="\""+newRevision+"\"";
         Span tag=revision;
         if(tag==null) {
             tag=new Span(revisionInsert,revisionInsert);

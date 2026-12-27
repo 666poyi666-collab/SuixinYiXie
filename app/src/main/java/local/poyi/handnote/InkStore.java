@@ -120,6 +120,7 @@ final class InkStore {
             remote=indexed==null?InkPage.read(open(uri),page):indexed.read(page);
             fingerprint=indexed==null?null:indexed.fingerprint(page);
         } else remote=InkPage.read(open(uri),page);
+        observedRevision=uri!=null&&indexed!=null&&uri.equals(indexedUri)&&indexSize==documentSize?indexed.revision():null;
         synchronized(draftVersions) {
             AtomicFile pending=draft(page);
             if(!pending.getBaseFile().exists()&&!new File(pending.getBaseFile()+".bak").exists())
@@ -175,7 +176,10 @@ final class InkStore {
         }
     }
 
+    String verifiedRevision;
+    volatile String observedRevision;
     Page save(int page,Page state,long version)throws Exception {
+        verifiedRevision=null;
         journal(page,state,version,null);
         Uri uri=locate();
         if(uri==null&&state.existed)throw new IOException("原文件已移动或删除，已暂停写回");
@@ -194,16 +198,19 @@ final class InkStore {
         if(uri!=null&&!unmodified&&remote.toString().equals(result.toString())) {
             if(!Arrays.equals(before,copy(open(uri),null)))throw new IOException("笔迹已更新，请重试");
             complete(page,version);source.delete();
+            observedRevision=table==null?null:table.revision();
+            // A no-op merge must not publish a new tablet version for somebody else's edit.
             return new Page(result,result,true,table==null?null:table.fingerprint(page));
         }
+        String revision=java.util.UUID.randomUUID().toString().replace("-","");
         InkDirectory stagedTable=null;
         JSONArray check;
         if(table!=null) {
-            byte[] updated=table.rewrite(page,result);
+            byte[] updated=table.rewrite(page,result,revision);
             copy(new ByteArrayInputStream(updated),new FileOutputStream(staged));
             if(updated.length<=InkDirectory.LIMIT)stagedTable=InkDirectory.open(updated);
         } else {
-            InkPage.write(new FileInputStream(source),page,result,new FileOutputStream(staged));
+            InkPage.write(new FileInputStream(source),page,result,new FileOutputStream(staged),revision);
         }
         check=stagedTable==null?InkPage.read(new FileInputStream(staged),page):stagedTable.read(page);
         if(!check.toString().equals(result.toString()))throw new IOException("暂存校验失败");
@@ -226,6 +233,7 @@ final class InkStore {
         if (!uri.equals(locate()) || !Arrays.equals(expected, copy(open(uri), null)))
             throw new IOException("保存后校验失败，已保留备份");
         remember(uri,stagedTable,expected);
+        observedRevision=verifiedRevision=revision;
         complete(page,version);
         staged.delete();
         return new Page(result,result,true,stagedTable==null?null:stagedTable.fingerprint(page));

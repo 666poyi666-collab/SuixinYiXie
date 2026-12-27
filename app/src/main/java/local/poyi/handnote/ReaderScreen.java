@@ -12,17 +12,19 @@ import android.widget.*;
 import java.util.Objects;
 import static local.poyi.handnote.Ui.*;
 import static local.poyi.handnote.R.drawable.*;
+import static local.poyi.handnote.PdfInkView.Mode;
 
+/** One row, measured in physical pixels. Changing tools never relays out the paper. */
 final class ReaderScreen {
     interface Actions {
-        void subjects(); void back(); void jump(int index); void undo(); void redo(); void save();
+        default void sync(){} void subjects(); void back(); void jump(int index); void undo(); void redo(); void save();
     }
     final LinearLayout root;
-    private final LinearLayout top, tools, panel, palette, color, weight;
-    private final ImageView back, undo, redo, pen, marker, eraser, panelToggle, saved, subjects,
-            previous, next, fit, fullscreen, more;
-    private final TextView page, title, widthText, notice;
-    private final View inkDot, widthDot;
+    private final LinearLayout top, panel, palette, weights, selection, tools;
+    private final ImageView back, undo, redo, pen, marker, eraser, line, shape, lasso, box, panelToggle, saved,
+            subjects, previous, next, fit, fullscreen, more, cloud;
+    private final TextView page, title, notice, selected;
+    private final FrameLayout rainbow;
     private final ListView thumbnails;
     private final PdfInkView ink;
     private final Ui u;
@@ -30,261 +32,244 @@ final class ReaderScreen {
     private final Previews previews;
     private final SharedPreferences prefs;
     private final Stage field;
+    private final PenStudio studio;
     private final boolean narrow;
     private boolean compact, expanded;
     private PdfEntry book;
     private int current, total, lastWidth=-1;
     private String status="";
-    private static final int[] INKS={0xff202635,0xff254fc9,0xffd73b49,0xff15816a,0xff8751c8};
-    private static final int[] MARKERS={0xffffbf19,0xff50d89a,0xff4bc5ff,0xfff6719e,0xffb781ff};
-    private static final String[] NAMES={"墨黑","靛蓝","朱红","松绿","紫色"};
-    private static final String[] MARK_NAMES={"金黄","薄荷","天蓝","粉色","紫色"};
 
-    ReaderScreen(Ui u, PdfInkView ink, SharedPreferences prefs, Previews previews, Actions actions) {
+    ReaderScreen(Ui u,PdfInkView ink,SharedPreferences prefs,Previews previews,Actions actions) {
         this.u=u; this.ink=ink; this.actions=actions; this.previews=previews; this.prefs=prefs;
-        narrow=u.width<1020;
+        narrow=u.width<900;
         compact=prefs.getBoolean("compactToolbar",true);
-        expanded=prefs.getBoolean("panel"+narrow,!narrow);
-        root=u.col(); root.setBackgroundColor(PAPER);
+        expanded=prefs.getBoolean("panel"+narrow,false);
+        root=u.col();root.setBackgroundColor(PAPER);
         top=new LinearLayout(u.c) {
             @Override protected void onMeasure(int w,int h) {
                 int available=MeasureSpec.getSize(w);
-                if(available!=lastWidth) arrange(available);
+                if(available!=lastWidth)arrange(available);
                 super.onMeasure(w,h);
             }
         };
         top.setGravity(Gravity.CENTER_VERTICAL);
-        u.pad(top,6,0); u.add(root,top,-1,48);
+        u.pad(top,5,0);u.add(root,top,-1,42);
         back=button(top,ic_back,"返回书库",actions::back);
         panelToggle=button(top,ic_panel,"缩略图",this::togglePanel);
         subjects=button(top,ic_subject,"本页学科",actions::subjects);
-        title=u.text("",14,TEXT,true); u.pad(title,8,0);
-        title.setOnClickListener(v->showTitle());
+        title=u.text("",13,TEXT,true);u.pad(title,7,0);title.setOnClickListener(v->showTitle());
         u.add(top,title,0,-1);
-        tools=u.row(); u.add(top,tools,-2,-1);
-        undo=button(tools,ic_undo,"撤销",actions::undo);
-        redo=button(tools,ic_redo,"重做",actions::redo);
-        u.gap(tools,4); u.divider(tools,true); u.gap(tools,4);
-        pen=button(tools,ic_pen,PenProfile.Kind.FOUNTAIN.name,()->select(PdfInkView.Mode.PEN));
-        marker=button(tools,ic_marker,PenProfile.Kind.HIGHLIGHTER.name,()->select(PdfInkView.Mode.MARKER));
-        eraser=button(tools,ic_erase,"整笔橡皮",()->select(PdfInkView.Mode.ERASER));
-        palette=u.row(); u.add(tools,palette,-2,44);
-        color=u.row(); color.setGravity(Gravity.CENTER);
-        inkDot=new View(u.c); u.add(color,inkDot,18,18); u.gap(color,1);
-        u.add(color,u.icon(ic_down,SUB,0),14,14);
-        u.tap(color,0,9,this::chooseColor);
-        u.add(tools,color,44,44);
-        weight=u.row(); weight.setGravity(Gravity.CENTER);
-        widthDot=new View(u.c); u.add(weight,widthDot,12,12); u.gap(weight,3);
-        widthText=u.text("",12,TEXT,true); widthText.setGravity(Gravity.CENTER);
-        u.add(weight,widthText,-2,-1); u.tap(weight,SOFT,9,this::chooseWidth);
-        u.surface(weight,SOFT,9,4); u.add(tools,weight,56,44);
+        undo=button(top,ic_undo,"撤销",actions::undo);
+        redo=button(top,ic_redo,"重做",actions::redo);
+        u.gap(top,4);u.divider(top,true);u.gap(top,4);
+        tools=u.row();u.add(top,tools,-2,-1);
+        pen=button(tools,ic_pen,"钢笔",()->select(Mode.PEN));
+        marker=button(tools,ic_marker,"荧光笔",()->select(Mode.MARKER));
+        eraser=button(tools,ic_erase,"整笔橡皮",()->select(Mode.ERASER));
+        lasso=button(tools,ic_lasso,"套索",()->select(Mode.LASSO));
+        line=button(tools,ic_line,"直线",()->select(Mode.LINE));
+        shape=button(tools,ic_shape,"图形",this::geometry);
+        box=button(tools,ic_pinbox,"常用笔盒",this::presets);
+        studio=new PenStudio(u,ink,prefs,box,this::controls);
+        for(ImageView t:new ImageView[]{pen,marker,line})t.setOnLongClickListener(v->{
+            if(ink.writing())return true;
+            ink.setMode(v==pen?Mode.PEN:v==marker?Mode.MARKER:Mode.LINE);
+            studio.properties(v,-1);return true;
+        });
+        shape.setOnLongClickListener(v->{studio.properties(v,-1);return true;});
+        box.setOnLongClickListener(v->{studio.properties(v,-1);return true;});
+        u.gap(top,4);u.divider(top,true);u.gap(top,4);
+        palette=u.row();u.add(top,palette,175,40);
+        rainbow=studio.rainbow(this::chooseColor);u.add(top,rainbow,36,40);
+        weights=u.row();weights.setBackground(u.shape(SOFT,12,0));
+        u.add(top,weights,102,34);
         u.add(top,new Space(u.c),0,1);
         previous=button(top,ic_left,"上一页",()->jumpBy(-1));
-        page=u.text("",13,TEXT,true); page.setGravity(Gravity.CENTER);
-        u.label(page,"跳转页码");
+        page=u.center("",13,TEXT,true);u.label(page,"跳转页码");
         page.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,TypedValue.COMPLEX_UNIT_SP);
-        u.tap(page,SOFT,9,this::jump); u.surface(page,SOFT,9,4);
-        u.add(top,page,80,44);
+        u.tap(page,SOFT,9,this::jump);u.surface(page,SOFT,10,4);
+        u.add(top,page,76,40);
         next=button(top,ic_right,"下一页",()->jumpBy(1));
         fit=button(top,ic_fit,"切换整页或适宽",ink::toggleFit);
         saved=button(top,ic_check,"保存",this::save);
+        saved.setOnLongClickListener(v->{actions.sync();return true;});
+        cloud=button(top,ic_cloud,"同步中心",actions::sync);
         fullscreen=button(top,ic_focus,"专注阅读",this::toggleFocus);
         more=button(top,ic_more,"更多选项",this::options);
-        notice=u.text("",13,ERROR,true); notice.setBackgroundColor(0xfffff3eb); u.pad(notice,14,0);
-        notice.setOnClickListener(v->save()); notice.setVisibility(View.GONE);
-        u.add(root,notice,-1,40); u.divider(root,false);
-
-        LinearLayout work=u.row(); u.add(root,work,-1,0);
-        panel=u.col(); panel.setBackgroundColor(SOFT);
-        TextView label=u.text("原页预览",12,SUB,true); label.setGravity(Gravity.CENTER);
-        label.setTooltipText("仅显示 PDF 原页，不含手写笔迹"); u.add(panel,label,-1,34);
+        notice=u.text("",13,ERROR,true);notice.setBackgroundColor(blend(PAPER,ERROR,.08f));u.pad(notice,14,0);
+        notice.setOnClickListener(v->save());notice.setVisibility(View.GONE);
+        u.add(root,notice,-1,38);u.divider(root,false);
+        LinearLayout work=u.row();u.add(root,work,-1,0);
+        panel=u.col();panel.setBackgroundColor(RAIL);
+        TextView label=u.center("原页预览",12,SUB,true);
+        label.setTooltipText("仅显示 PDF 原页，不含手写笔迹");u.add(panel,label,-1,32);
         thumbnails=new ListView(u.c); thumbnails.setDivider(null);
-        thumbnails.setVerticalScrollBarEnabled(false);
-        thumbnails.setSelector(android.R.color.transparent);
-        thumbnails.setOnItemClickListener((a,v,i,id)->{ if(!ink.writing()) actions.jump(i); });
-        u.add(panel,thumbnails,-1,0);
-        u.add(work,panel,narrow?108:128,-1);
-
-        // MainActivity rebuilds its containers on rotation. Keep focus with the session's canvas.
+        thumbnails.setVerticalScrollBarEnabled(false);thumbnails.setSelector(android.R.color.transparent);
+        thumbnails.setOnItemClickListener((a,v,i,id)->{if(!ink.writing())actions.jump(i);});
+        u.add(panel,thumbnails,-1,0);u.add(work,panel,narrow?100:112,-1);
         if(ink.getParent() instanceof Stage) {
             field=(Stage)ink.getParent();
-            if(field.getParent() instanceof ViewGroup) ((ViewGroup)field.getParent()).removeView(field);
+            if(field.getParent() instanceof ViewGroup)((ViewGroup)field.getParent()).removeView(field);
+            while(field.getChildCount()>1)field.removeViewAt(1);
         } else {
-            if(ink.getParent() instanceof ViewGroup) ((ViewGroup)ink.getParent()).removeView(ink);
+            if(ink.getParent() instanceof ViewGroup)((ViewGroup)ink.getParent()).removeView(ink);
             field=new Stage((Activity)u.c);
             field.addView(ink,new FrameLayout.LayoutParams(-1,-1));
         }
+        ink.setBackgroundColor(dark?0xff10141c:warm?0xffe7dfce:0xffebeff5);
         u.add(work,field,0,-1);
-        layout(); controls(); history(false,false);
+        selection=u.row();u.pad(selection,8,3);selection.setElevation(u.d(8));
+        selection.setBackground(u.shape(PAPER,22,LINE));selection.setClickable(true);
+        selected=u.center("",13,BLUE,true);u.pad(selected,10,0);u.add(selection,selected,-2,40);
+        u.divider(selection,true);u.gap(selection,3);
+        button(selection,ic_copy,"复制选中笔迹",ink::copySelection);
+        ImageView remove=button(selection,ic_trash,"删除选中笔迹",ink::deleteSelection);remove.setColorFilter(ERROR);
+        button(selection,ic_check,"完成调整",ink::clearSelection).setColorFilter(BLUE);
+        FrameLayout.LayoutParams floating=new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_HORIZONTAL|Gravity.BOTTOM);
+        floating.bottomMargin=u.d(15);
+        field.addView(selection,floating);
+        ink.setSelectionListener(count->{
+            selection.setVisibility(count>0?View.VISIBLE:View.GONE);
+            if(count>0){
+                selected.setText("已选 "+count+" 笔");
+                boolean above=ink.selectionCenterY()>ink.getHeight()*.56f;
+                floating.gravity=Gravity.CENTER_HORIZONTAL|(above?Gravity.TOP:Gravity.BOTTOM);
+                floating.topMargin=above?u.d(13):0;
+                floating.bottomMargin=above?0:u.d(13);selection.setLayoutParams(floating);
+            }
+        });
+        layout();controls();history(false,false);
     }
 
-    private ImageView button(LinearLayout row,int res,String text,Runnable click) {
+    private ImageView button(LinearLayout row,int res,String text,Runnable click){
         ImageView b=u.button(res,text,click);
-        u.surface(b,0,9,4); u.pad(b,11,11); u.add(row,b,44,44);
+        u.surface(b,0,10,3);u.pad(b,10,10);u.add(row,b,40,40);
         return b;
     }
-
-    // Use the measured, inset-adjusted width, including in split screen. All widths are
-    // reserved in physical pixels so independent dp rounding cannot push the last icon off.
+    private int slot(View v,boolean requested,int space) {
+        int width=v.getLayoutParams().width;
+        boolean show=requested&&space>=width;
+        v.setVisibility(show?View.VISIBLE:View.GONE);
+        return show?space-width:space;
+    }
     private void arrange(int available) {
         lastWidth=available;
         boolean focus=field.focus;
         int unit=pen.getLayoutParams().width;
-        int spare=available-2*u.d(6)-2*u.d(4)-1-5*unit; // pens, focus and overflow
-        spare=slot(back,!focus,spare);
-        spare=slot(undo,true,spare);
-        spare=slot(redo,true,spare);
-        spare=slot(color,true,spare);
-        spare=slot(weight,true,spare);
-        spare=slot(page,true,spare);
-        spare=slot(saved,!focus,spare);
-        spare=slot(subjects,!focus,spare);
-        spare=slot(panelToggle,!focus,spare);
-        spare=slot(fit,!focus,spare);
-        boolean arrows=!focus && spare>=2*unit;
-        spare=slot(previous,arrows,spare);
-        spare=slot(next,arrows,spare);
-        int paletteExtra=5*u.d(44)-unit;
-        boolean swatches=spare>=paletteExtra;
-        palette.setVisibility(swatches?View.VISIBLE:View.GONE);
-        if(swatches) { color.setVisibility(View.GONE); spare-=paletteExtra; }
-        title.setVisibility(!focus && spare>=u.d(140)?View.VISIBLE:View.INVISIBLE);
+        // Keep direct tools on the toolbar. Secondary actions have an overflow equivalent.
+        int free=available-top.getPaddingLeft()-top.getPaddingRight()-u.d(4)*4-2-4*unit;
+        free=slot(back,!focus,free);
+        free=slot(undo,true,free);
+        free=slot(box,true,free);
+        free=slot(line,true,free);
+        free=slot(rainbow,true,free);
+        free=slot(fullscreen,true,free);
+        free=slot(subjects,!focus,free);
+        free=slot(redo,true,free);
+        free=slot(lasso,true,free);
+        free=slot(page,true,free);
+        free=slot(cloud,!focus,free);
+        free=slot(shape,true,free);
+        int count=free>=u.d(3*35)?3:0;
+        if(count>0)free-=u.d(3*35);
+        free=slot(weights,true,free);
+        free=slot(panelToggle,!focus,free);
+        if(count==3 && free>=u.d(5*35)-u.d(3*35)) {
+            count=5;free-=u.d(5*35)-u.d(3*35);
+        }
+        palette.getLayoutParams().width=u.d(35*count);
+        palette.setVisibility(count==0?View.GONE:View.VISIBLE);
+        for(int n=0;n<palette.getChildCount();n++)palette.getChildAt(n).setVisibility(n<count?View.VISIBLE:View.GONE);
+        free=slot(saved,!focus,free);
+        free=slot(fit,!focus,free);
+        boolean arrows=!focus && free>=2*unit;
+        free=slot(previous,arrows,free);free=slot(next,arrows,free);
+        title.setVisibility(!focus&&free>=u.d(154)?View.VISIBLE:View.INVISIBLE);
     }
-
-    private int slot(View v,boolean allowed,int free) {
-        int width=v.getLayoutParams().width;
-        boolean show=allowed && free>=width;
-        v.setVisibility(show?View.VISIBLE:View.GONE);
-        return show?free-width:free;
+    private void showTitle(){
+        if(book!=null)Toast.makeText(u.c,book.path,Toast.LENGTH_LONG).show();
     }
-
-    private void showTitle() {
-        if(book!=null) Toast.makeText(u.c,book.path,Toast.LENGTH_LONG).show();
-    }
-
-    private void save() {
-        if(!status.isEmpty()) Toast.makeText(u.c,status,Toast.LENGTH_SHORT).show();
+    private void save(){
+        if(!status.isEmpty())Toast.makeText(u.c,status,Toast.LENGTH_SHORT).show();
         actions.save();
     }
-
-    private void options() {
-        if(ink.writing()) return;
+    private View at(View intended){return intended.isShown()?intended:more;}
+    private void geometry(){studio.geometry(at(shape));}
+    private void presets(){studio.presets(at(box));}
+    private void chooseColor(){studio.colors(at(rainbow));}
+    private void options(){
+        if(ink.writing())return;
         Ui.Menu menu=u.new Menu();
-        if(title.getVisibility()!=View.VISIBLE && book!=null) menu.item(ic_page,book.title,this::showTitle);
-        if(subjects.getVisibility()!=View.VISIBLE) menu.item(ic_subject,"学科中心",actions::subjects);
-        if(panelToggle.getVisibility()!=View.VISIBLE && !field.focus)
+        if(title.getVisibility()!=View.VISIBLE&&book!=null)menu.item(ic_page,book.title,this::showTitle);
+        if(!subjects.isShown())menu.item(ic_subject,"学科中心",actions::subjects);
+        if(!cloud.isShown())menu.item(ic_cloud,"同步中心",actions::sync);
+        if(!panelToggle.isShown()&&!field.focus)
             menu.item(ic_panel,expanded?"收起缩略图":"展开缩略图",this::togglePanel);
-        if(undo.getVisibility()!=View.VISIBLE && undo.isEnabled()) menu.item(ic_undo,"撤销",actions::undo);
-        if(redo.getVisibility()!=View.VISIBLE && redo.isEnabled()) menu.item(ic_redo,"重做",actions::redo);
-        if(color.getVisibility()!=View.VISIBLE && palette.getVisibility()!=View.VISIBLE)
-            menu.item(ic_colors,"选择颜色",this::chooseColor);
-        if(weight.getVisibility()!=View.VISIBLE) menu.item(ic_width,"选择笔宽",this::chooseWidth);
-        if(page.getVisibility()!=View.VISIBLE) menu.item(ic_page,"跳转页码",this::jump);
-        if(previous.getVisibility()!=View.VISIBLE) {
-            if(current>0) menu.item(ic_left,"上一页",()->jumpBy(-1));
-            if(current+1<total) menu.item(ic_right,"下一页",()->jumpBy(1));
+        if(!undo.isShown()&&undo.isEnabled())menu.item(ic_undo,"撤销",actions::undo);
+        if(!redo.isShown()&&redo.isEnabled())menu.item(ic_redo,"重做",actions::redo);
+        if(!box.isShown())menu.item(ic_pinbox,"常用笔盒",this::presets);
+        if(!shape.isShown()||!line.isShown())menu.item(ic_shape,"直线与图形",this::geometry);
+        if(!lasso.isShown())menu.item(ic_lasso,"套索",()->select(Mode.LASSO));
+        if(!rainbow.isShown())menu.item(ic_colors,"选择颜色",this::chooseColor);
+        menu.item(ic_width,"画笔设置",()->studio.properties(more,-1));
+        if(!page.isShown())menu.item(ic_page,"跳转页码",this::jump);
+        if(!previous.isShown()){
+            if(current>0)menu.item(ic_left,"上一页",()->jumpBy(-1));
+            if(current+1<total)menu.item(ic_right,"下一页",()->jumpBy(1));
         }
-        if(fit.getVisibility()!=View.VISIBLE) menu.item(ic_fit,"整页 / 适宽",ink::toggleFit);
-        if(saved.getVisibility()!=View.VISIBLE) menu.item(ic_check,"保存",this::save);
-        if(!field.focus) menu.item(ic_toolbar,"紧凑工具栏",compact,()->{
-            compact=!compact;
-            prefs.edit().putBoolean("compactToolbar",compact).apply();
-            layout();
+        if(!fit.isShown())menu.item(ic_fit,"整页 / 适宽",ink::toggleFit);
+        if(!saved.isShown())menu.item(ic_check,"保存",this::save);
+        if(!field.focus)menu.item(ic_toolbar,"紧凑工具栏",compact,()->{
+            compact=!compact;prefs.edit().putBoolean("compactToolbar",compact).apply();layout();controls();
         });
-        if(!field.focus && back.getVisibility()!=View.VISIBLE) menu.item(ic_back,"返回",actions::back);
-        menu.show(more,198);
+        if(!fullscreen.isShown())menu.item(ic_focus,field.focus?"退出专注":"专注阅读",this::toggleFocus);
+        if(!back.isShown())menu.item(ic_back,"返回",actions::back);
+        menu.show(more,204);
     }
-
-    private void select(PdfInkView.Mode mode) {
-        if(ink.writing()) return;
-        if(ink.getMode()==mode && mode!=PdfInkView.Mode.ERASER) { chooseWidth(); return; }
-        ink.setMode(mode); controls();
+    private void select(Mode mode) {
+        if(ink.writing())return;
+        if(ink.getMode()==mode && PenBox.ink(mode)){
+            studio.properties(at(mode==Mode.PEN?pen:mode==Mode.MARKER?marker:line),-1);return;
+        }
+        if(mode==ink.getMode() && (mode==Mode.LASSO||mode==Mode.ERASER))mode=Mode.PEN;
+        ink.setMode(mode);controls();
     }
-
-    private void controls() {
+    private void controls(){
+        Mode mode=ink.getMode();
         boolean high=ink.markerSelected();
-        boolean erase=ink.getMode()==PdfInkView.Mode.ERASER;
-        for(ImageView item:new ImageView[]{pen,marker,eraser}) {
-            boolean active=item==(erase?eraser:high?marker:pen);
-            item.setColorFilter(active?BLUE:SUB);
-            int pad=field.focus || compact?11:12;
-            u.surface(item,active?TINT:0,9,4); u.pad(item,pad,pad); item.setSelected(active);
+        ImageView active=mode==Mode.ERASER?eraser:mode==Mode.LASSO?lasso:mode==Mode.LINE?line:
+                mode==Mode.MARKER?marker:mode==Mode.PEN?pen:shape;
+        shape.setImageResource(active==shape?PenStudio.icon(mode):ic_shape);
+        for(ImageView item:new ImageView[]{pen,marker,eraser,lasso,line,shape}){
+            boolean on=item==active;
+            item.setColorFilter(on?BLUE:SUB);item.setSelected(on);
+            u.surface(item,on?TINT:0,10,3);
+            int pad=field.focus||compact?9:11;u.pad(item,pad,pad);
         }
-        palette.removeAllViews(); swatches(palette,null);
-        inkDot.setBackground(u.shape(ink.color(),12,0));
-        color.setAlpha(erase?.55f:1f);
-        u.label(color,"选择颜色");
-        widthDot.setBackground(u.shape(erase?FAINT:TEXT,8,0));
-        int diameter=u.d(sampleSize(ink.width()));
-        widthDot.setLayoutParams(new LinearLayout.LayoutParams(diameter,diameter));
-        widthText.setText(number(ink.width())); widthText.setTextColor(erase?FAINT:TEXT);
-        weight.setContentDescription("笔宽");
-        weight.setTooltipText(ink.penName()+"笔宽 "+number(ink.width()));
-    }
-
-    private void swatches(LinearLayout row,Ui.Menu menu) {
-        boolean high=ink.markerSelected();
-        int[] colors=high?MARKERS:INKS;
-        for(int i=0;i<colors.length;i++) {
-            int value=colors[i];
-            boolean selected=ink.getMode()!=PdfInkView.Mode.ERASER && value==ink.color();
-            FrameLayout choice=new FrameLayout(u.c);
-            choice.setSelected(selected); u.label(choice,(high?MARK_NAMES:NAMES)[i]);
-            View dot=new View(u.c);
-            dot.setBackground(u.shape(value,12,0));
-            choice.addView(dot,new FrameLayout.LayoutParams(u.d(18),u.d(18),Gravity.CENTER));
-            if(selected) {
-                View ring=new View(u.c); ring.setBackground(u.shape(0,14,value));
-                choice.addView(ring,new FrameLayout.LayoutParams(u.d(26),u.d(26),Gravity.CENTER));
-            }
-            u.tap(choice,0,20,()->{
-                if(menu!=null) menu.dismiss();
-                if(!ink.writing()) { ink.color(value); controls(); }
+        palette.removeAllViews();weights.removeAllViews();
+        PenBox.Preset style=studio.active();
+        for(int value:studio.box.favorites(high,style.color)){
+            FrameLayout choice=studio.swatch(value,value==style.color&&PenBox.ink(mode),17,()->studio.color(value));
+            choice.setOnLongClickListener(v->{chooseColor();return true;});
+            u.add(palette,choice,0,-1);
+        }
+        for(float width:PenBox.widths(high)){
+            boolean on=PenBox.ink(mode)&&Math.abs(style.width-width)<.01f;
+            FrameLayout key=studio.weight(width,high,on,()->{
+                if(on)studio.properties(weights,-1);else studio.width(width);
             });
-            u.add(row,choice,menu==null?44:0,44);
+            key.setOnLongClickListener(v->{studio.properties(weights,-1);return true;});
+            u.add(weights,key,0,-1);
         }
+        palette.setAlpha(PenBox.ink(mode)?1:.62f);weights.setAlpha(palette.getAlpha());
+        lastWidth=-1;top.requestLayout();
     }
-
-    private void chooseColor() {
-        if(ink.writing()) return;
-        Ui.Menu menu=u.new Menu();
-        LinearLayout row=u.row();
-        swatches(row,menu); u.add(menu.body,row,-1,44);
-        menu.show(color.isShown()?color:more,240);
+    void receipt(ReceiptBook.Stamp stamp,String issue){
+        int tint=stamp==null?SUB:stamp.confirmed()?GREEN:GOLD;
+        cloud.setImageResource(stamp!=null&&stamp.confirmed()?ic_cloud_check:ic_cloud);
+        cloud.setColorFilter(!issue.isEmpty()?GOLD:tint);
+        u.label(cloud,"同步中心"+(stamp==null?"":" · "+stamp.label()));
     }
-
-    private static String number(float n) { return n==(int)n?String.valueOf((int)n):String.valueOf(n); }
-    private int sampleSize(float n) {
-        return Math.max(2,Math.round(ink.markerSelected()?n*.55f:n*2.4f));
-    }
-
-    private void chooseWidth() {
-        if(ink.writing()) return;
-        float[] widths=ink.markerSelected()?new float[]{7,10,14,18,24}:new float[]{.8f,1.2f,1.5f,2,2.5f,3.5f,5};
-        Ui.Menu menu=u.new Menu();
-        LinearLayout row=u.row();
-        for(float w:widths) {
-            boolean active=ink.width()==w;
-            LinearLayout choice=u.col(); choice.setGravity(Gravity.CENTER);
-            FrameLayout sample=new FrameLayout(u.c);
-            View dot=new View(u.c); dot.setBackground(u.shape(ink.color(),8,0));
-            int size=u.d(sampleSize(w));
-            sample.addView(dot,new FrameLayout.LayoutParams(size,size,Gravity.CENTER));
-            u.add(choice,sample,-1,24);
-            TextView label=u.text(number(w),12,active?BLUE:SUB,active);
-            label.setGravity(Gravity.CENTER); u.add(choice,label,-1,20);
-            u.label(choice,ink.penName()+"笔宽 "+number(w)); choice.setSelected(active);
-            u.tap(choice,active?TINT:0,9,()->{
-                menu.dismiss();
-                if(!ink.writing()) { ink.width(w); controls(); }
-            });
-            u.add(row,choice,0,52);
-        }
-        u.add(menu.body,row,-1,52);
-        menu.show(weight.isShown()?weight:more,10+widths.length*46);
-    }
-
     private void jumpBy(int delta) {
         int dest=current+delta;
         if(!ink.writing() && dest>=0 && dest<total) actions.jump(dest);
@@ -330,27 +315,22 @@ final class ReaderScreen {
     private void toggleFocus() {
         if(ink.writing()) return;
         field.toggle();
-        layout();
+        layout();controls();
     }
 
     private void layout() {
         boolean focus=field.focus;
         lastWidth=-1;
-        int side=focus || compact?44:48;
+        int side=focus||compact?40:46;
         int px=u.d(side);
-        if(pen.getLayoutParams().width!=px) {
-            for(ImageView b:new ImageView[]{back,panelToggle,subjects,undo,redo,pen,marker,eraser,
-                    previous,next,fit,saved,fullscreen,more}) {
-                b.setLayoutParams(new LinearLayout.LayoutParams(px,px));
-                int pad=side==44?11:12;
-                u.pad(b,pad,pad);
-            }
-            color.setLayoutParams(new LinearLayout.LayoutParams(px,px));
-            weight.setLayoutParams(new LinearLayout.LayoutParams(u.d(56),px));
-            page.setLayoutParams(new LinearLayout.LayoutParams(u.d(80),px));
+        for(ImageView b:new ImageView[]{back,panelToggle,subjects,undo,redo,pen,marker,eraser,lasso,
+                line,shape,box,previous,next,fit,saved,cloud,fullscreen,more}){
+            if(b.getLayoutParams().width!=px)b.setLayoutParams(new LinearLayout.LayoutParams(px,px));
+            int pad=side==40?10:12;
+            u.pad(b,pad,pad);
         }
         ViewGroup.LayoutParams params=top.getLayoutParams();
-        params.height=u.d(focus?44:compact?48:56);
+        params.height=u.d(focus?40:compact?42:50);
         top.setLayoutParams(params);
         fullscreen.setImageResource(focus?ic_exit_focus:ic_focus);
         fullscreen.setColorFilter(focus?BLUE:SUB);
@@ -358,11 +338,11 @@ final class ReaderScreen {
         panelToggle.setColorFilter(expanded?BLUE:SUB);
         panelToggle.setSelected(expanded);
         panelToggle.setTooltipText(expanded?"收起缩略图":"展开缩略图");
-        boolean show=expanded && !focus;
-        if(show!=(panel.getVisibility()==View.VISIBLE)) {
+        boolean show=expanded&&!focus;
+        if(show!=(panel.getVisibility()==View.VISIBLE)){
             panel.setVisibility(show?View.VISIBLE:View.GONE);
             thumbnails.removeCallbacks(followPage);
-            if(show && book!=null) alignPage();
+            if(show&&book!=null)alignPage();
         }
     }
 

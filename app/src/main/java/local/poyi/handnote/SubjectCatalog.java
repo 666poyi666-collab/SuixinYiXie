@@ -1,40 +1,59 @@
 package local.poyi.handnote;
 
-import org.json.*;
+import com.google.gson.*;
+import java.time.Clock;
 import java.util.*;
+import static local.poyi.handnote.StudyJson.*;
 
-/** Read-only adapters for the subject projects' own indexes. Never infer completion. */
+/** Pure, read-only catalog. UI filters consult immutable status snapshots. */
 final class SubjectCatalog {
     static final String[] SUBJECTS={"语文","数学","英语","物理","化学","生物"};
-    static final String BASE="生物语文/插件源码/src/chem/";
-    static final String MATH=BASE+"math.local.json", CHEM=BASE+"jumps.local.json",
-            BIO=BASE+"biology.local.json", CN="生物语文/学习数据/library.json",
-            SCHEDULE="生物语文/学习数据/语文安排.json", WORDS="英语/背单词/data/library.json", EN="英语/背单词/data/reading-pack.json";
-    static final List<String> INPUTS=Arrays.asList(MATH,CHEM,BIO,CN,SCHEDULE,WORDS,EN);
+    static final String BASE="生物语文/插件源码/src/chem/", DATA="生物语文/学习数据/", WORD_DIR="英语/背单词/data/";
+    static final String MATH=BASE+"math.local.json", CHEM=BASE+"jumps.local.json", BIO=BASE+"biology.local.json",
+            COURSE=BASE+"course.local.json", CHEM_LOG=DATA+"化学学习/练习记录.jsonl",
+            CN=DATA+"library.json", SCHEDULE=DATA+"语文安排.json", STATE=DATA+"state.json",
+            ATLAS=DATA+"生物学习/导图与复习.json", COACH=DATA+"生物学习/共学索引.json",
+            WORDS=WORD_DIR+"library.json", EN=WORD_DIR+"reading-pack.json", PROGRESS=WORD_DIR+"progress.json",
+            INITIAL=WORD_DIR+"initial-state.json", READING=WORD_DIR+"reading-progress.json",
+            NOTE_LOG="数学/笔记/.data/note-reviews.jsonl";
+    static final List<String> INPUTS=Collections.unmodifiableList(Arrays.asList(MATH,CHEM,BIO,COURSE,CHEM_LOG,
+            CN,STATE,SCHEDULE,ATLAS,COACH,WORDS,PROGRESS,EN,READING));
     static final class Item {
         final String subject,kind,key,title,detail,path,text,query;
         final int page;
         final double x,y;
-        Item(String subject,String kind,String key,String title,String detail,String path,int page,double x,double y,String text){
+        final SubjectData data;
+        Item(String subject,String kind,String key,String title,String detail,String path,int page,double x,double y,String text) {
+            this(subject,kind,key,title,detail,path,page,x,y,text,new SubjectData("document",path,""));
+        }
+        Item(String subject,String kind,String key,String title,String detail,String path,int page,double x,double y,
+             String text,SubjectData data) {
             this.subject=subject; this.kind=kind; this.key=key; this.title=title; this.detail=detail;
-            this.path=path; this.page=page; this.x=x; this.y=y; this.text=text;
-            query=(key+" "+title+" "+detail+" "+path).toLowerCase(Locale.ROOT);
+            this.path=path; this.page=page; this.x=x; this.y=y; this.text=text; this.data=data;
+            query=(key+" "+title+" "+detail+" "+path+" "+text).toLowerCase(Locale.ROOT);
         }
     }
     final Map<String,List<Item>> groups=new LinkedHashMap<>();
     final Map<String,PdfEntry> books=new HashMap<>();
     final Set<String> ambiguous=new HashSet<>();
     final List<String> errors=new ArrayList<>();
+    final Map<String,String> versions=new HashMap<>();
+    final Map<String,SubjectData> records=new HashMap<>();
+    final SubjectDataIndex index=new SubjectDataIndex(this);
+    final Clock clock;
+    SubjectCatalog(){ this(Clock.systemUTC()); }
+    SubjectCatalog(Clock clock) { this.clock=clock; for(String s:SUBJECTS) groups.put(s,new ArrayList<>()); }
 
-    SubjectCatalog() { for(String s:SUBJECTS) groups.put(s,new ArrayList<>()); }
     static String classify(String path) {
         for(String s:SUBJECTS) if(path.startsWith(s+"/")) return s;
-        if(path.startsWith("生物语文/") && (path.contains("生物题库/") || path.matches("生物语文/[A-Z][0-9]? 原书.*"))) return "生物";
+        if(path.startsWith("生物语文/") && (path.contains("生物题库/") || path.contains("人教版教材/") ||
+                path.matches("生物语文/[A-Z][0-9]?( 原书|-).*"))) return "生物";
         return "";
     }
     void documents(List<PdfEntry> entries) {
         for(PdfEntry e:entries) {
-            if(books.put(e.path,e)!=null) ambiguous.add(e.path);
+            if(!path(e.path)) continue;
+            if(books.put(e.path,e)!=null) { ambiguous.add(e.path); continue; }
             String s=classify(e.path);
             if(!s.isEmpty()) add(new Item(s,"讲义","",e.title,e.path,e.path,0,-1,-1,""));
         }
@@ -50,115 +69,149 @@ final class SubjectCatalog {
         }
         return choice.isEmpty()?classify(path):choice;
     }
-    void add(Item i) { groups.get(i.subject).add(i); }
-    static boolean note(String path) {
-        return path.endsWith(".md") && (path.startsWith("数学/笔记/") || path.startsWith("数学/错题/")
-                || path.startsWith("物理/物理笔记/")) && !path.endsWith("README.md");
+    void add(Item i) {
+        SubjectData old=records.putIfAbsent(i.data.key(),i.data);
+        if(old!=null && old!=i.data) {
+            old.issue=i.data.issue="有重复来源，暂不能提交";
+            if(!errors.contains(i.data.source)) errors.add(i.data.source);
+        }
+        groups.get(i.subject).add(i);
     }
-    void noteEntry(String path) {noteEntry(path,null);}
+    void entry(String s,String kind,String key,String title,String detail,SubjectData d) {
+        add(new Item(s,kind,key,title,detail,"",0,-1,-1,or(d.answer,d.prompt),d));
+    }
+    static boolean note(String p) {
+        return path(p) && p.endsWith(".md") && (p.startsWith("数学/笔记/") || p.startsWith("数学/错题/")
+                || p.startsWith("物理/物理笔记/")) && !p.endsWith("README.md") &&
+                !p.contains(".sync-conflict-") && !p.contains("/.data/");
+    }
+    void noteEntry(String path) { noteEntry(path,null); }
     void noteEntry(String path,StudyNote note) {
-        String kind=path.startsWith("数学/错题/")?"错题":"笔记";
+        if(!note(path)) return;
+        boolean inbox=path.startsWith("数学/错题/inbox/"), mark=path.startsWith("数学/错题/marks/");
+        boolean math=path.startsWith("数学/错题/")&&!inbox&&!mark;
+        if(math && note!=null && "archived".equals(note.status)) return;
+        String kind=inbox?"收件箱":mark?"标记":math?"错题":"笔记";
         String title=note==null?path.substring(path.lastIndexOf('/')+1,path.length()-3):note.title;
         String detail=note!=null&&!note.summary.isEmpty()?note.summary:path;
-        add(new Item(classify(path),kind,"",title,detail,path,0,-1,-1,""));
+        SubjectData d=new SubjectData(math?"math":inbox?"inbox":mark?"mark":"note",path,path);
+        d.mathNote(note);
+        add(new Item(classify(path),kind,note==null?"":note.itemKey,title,detail,path,0,-1,-1,"",d));
     }
-    void read(String path,String raw) throws JSONException {
-        if(path.equals(SCHEDULE)) {
-            JSONArray days=new JSONArray(raw);
-            for(int i=0;i<days.length();i++) {
-                JSONObject row=days.getJSONObject(i);
-                JSONArray ids=row.optJSONArray("newIds");
-                if(ids==null) continue;
-                for(int k=0;k<ids.length();k++) {
-                    String id=ids.getString(k); Item found=null;
-                    for(Item item:groups.get("语文")) if(item.kind.equals("篇目") && item.key.equals(id)) {found=item; break;}
-                    if(found!=null) add(new Item("语文","排期",id,found.title,row.optString("day")+" · 新篇安排","",0,-1,-1,found.text));
-                }
-            }
-            return;
+    void read(String path,String raw) {
+        String version=hash(raw);
+        if(version.equals(versions.get(path))) return;
+        if(versions.containsKey(path)) throw new IllegalStateException("请重新扫描，不能混用资料版本");
+        // A large parent file can have failed the first 8 MiB pass in VaultIndex.
+        // Let StudyStore retry its dependants in the same order after that parent.
+        if(((path.equals(STATE)||path.equals(SCHEDULE))&&errors.contains(CN)) ||
+           (path.equals(SCHEDULE)&&errors.contains(STATE)) || (path.equals(CHEM_LOG)&&errors.contains(COURSE)) ||
+           ((path.equals(PROGRESS)||path.equals(EN))&&errors.contains(WORDS)) ||
+           (path.equals(READING)&&errors.contains(EN))) throw new IllegalStateException("等待基础索引");
+        if(path.equals(CHEM_LOG)) index.chemLog(raw);
+        else if(path.equals(SCHEDULE)) index.schedule(parse(raw).getAsJsonArray());
+        else {
+            JsonObject o=parse(raw).getAsJsonObject();
+            if(path.equals(MATH)) math(o);
+            else if(path.equals(CHEM)||path.equals(BIO)) jumps(path,o);
+            else index.read(path,o);
         }
-        JSONObject data=new JSONObject(raw);
-        if(path.equals(MATH)) {
-            JSONObject items=data.getJSONObject("items");
-            for(Iterator<String> it=items.keys();it.hasNext();) {
-                String key=it.next(); JSONObject t=items.getJSONObject(key);
-                target("数学","题卡",key,t.optString("topic"),t);
+        versions.put(path,version);
+    }
+    private void math(JsonObject book) {
+        JsonObject items=book.getAsJsonObject("items");
+        Map<String,String> blocks=new HashMap<>();
+        for(JsonElement block:list(book,"rows")) {
+            JsonObject b=obj(block);
+            for(JsonElement group:list(b,"groups")) for(JsonElement k:list(obj(group),"keys")) {
+                String label=join(" · ",str(b,"chapter"),str(b,"title"),str(obj(group),"name"));
+                blocks.put(str(k),label);
+                for(JsonElement alt:list(obj(items,str(k)),"also")) blocks.putIfAbsent(str(alt),label);
             }
-        } else if(path.equals(CHEM)||path.equals(BIO)) {
-            JSONArray rows=data.getJSONArray("rows");
-            for(int j=0;j<rows.length();j++) {
-                JSONObject row=rows.getJSONObject(j);
-                for(String phase:new String[]{"do","learn"}) {
-                    JSONArray entries=row.optJSONArray(phase);
-                    if(entries==null) continue;
-                    for(int k=0;k<entries.length();k++) {
-                        JSONObject t=entries.getJSONObject(k);
-                        target(path.equals(CHEM)?"化学":"生物",phase.equals("do")?"题卡":"学习",
-                                row.optString("id")+" "+t.optString("key"),
-                                row.optString("course")+" · "+row.optString("topic"),t);
-                    }
+        }
+        for(String key:items.keySet()) {
+            JsonObject t=obj(items,key);
+            target("数学","题卡",key,join(" · ",str(t,"topic"),str(t,"scope"),blocks.get(key)),t,
+                    new SubjectData("math-pdf",key,MATH));
+        }
+    }
+    private void jumps(String path,JsonObject book) {
+        boolean chem=path.equals(CHEM);
+        for(JsonElement el:book.getAsJsonArray("rows")) {
+            JsonObject row=obj(el);
+            String rid=str(row,"id"), no=str(row,"no");
+            String topic=join(" · ",str(row,"course"),no.isEmpty()?"":"第"+no+"轮",str(row,"lesson"),str(row,"topic"),str(row,"blocks"));
+            for(String phase:new String[]{"do","learn"}) {
+                int i=0;
+                for(JsonElement ref:list(row,phase)) {
+                    JsonObject t=obj(ref);
+                    String key=str(t,"key");
+                    SubjectData d=new SubjectData(chem?"chem-pdf":"bio-pdf",rid+"/"+phase+"/"+i++,path);
+                    d.meta=fields("round",rid,"phase",phase,"key",key);
+                    target(chem?"化学":"生物",phase.equals("do")?"题卡":"学习",join(" ",rid,key),topic,t,d);
                 }
-            }
-        } else if(path.equals(CN)) {
-            JSONArray entries=data.getJSONObject("chinese").getJSONArray("items");
-            for(int k=0;k<entries.length();k++) {
-                JSONObject t=entries.getJSONObject(k);
-                add(new Item("语文","篇目",t.optString("id"),t.getString("title"),t.optString("author","原文背诵"),"",0,-1,-1,t.getString("text")));
-            }
-        } else if(path.equals(WORDS)) {
-            JSONObject words=data.getJSONObject("words"); JSONArray cards=data.getJSONArray("cards");
-            for(int i=0;i<cards.length();i++) {
-                JSONObject card=cards.getJSONObject(i);
-                String head=card.optString("headword");
-                if(head.isEmpty()) continue;
-                StringBuilder body=new StringBuilder(card.optString("phonetic")).append("\n\n")
-                        .append(card.optString("posFull")).append("  ").append(card.optString("meaning"));
-                StringBuilder keys=new StringBuilder(head);
-                JSONArray family=card.optJSONArray("members");
-                if(family!=null) for(int j=0;j<family.length();j++) {
-                    JSONObject member=family.getJSONObject(j);
-                    if(member.optBoolean("isHeadword"))continue;
-                    JSONObject word=words.optJSONObject(member.optString("wordId"));
-                    if(word==null)continue;
-                    String label=word.optString("display",word.optString("word"));
-                    keys.append(" ").append(label);
-                    body.append("\n\n").append(label).append("   ").append(member.optString("posFull"))
-                            .append("\n").append(member.optString("meaning"));
-                }
-                add(new Item("英语","词族",keys.toString(),head,card.optString("chapter")+" · "+card.optString("phonetic"),
-                        "",0,-1,-1,body.toString()));
-            }
-        } else if(path.equals(EN)) {
-            JSONArray words=data.getJSONArray("all");
-            for(int k=0;k<words.length();k++) {
-                JSONArray t=words.getJSONArray(k);
-                add(new Item("英语","阅读词汇","",t.getString(0),t.optString(4)+" · 阅读预习","",0,-1,-1,
-                        t.optString(1)+"\n\n"+t.optString(2)+"\n\n"+t.optString(5)));
             }
         }
     }
-    private void target(String s,String kind,String key,String topic,JSONObject t) {
-        String path=t.optString("path"); int n=t.optInt("p",0);
-        if(!path.endsWith(".pdf") || n<1 || path.startsWith("/") || path.contains("../")) return;
-        JSONArray anchor=t.optJSONArray("anchor");
-        double x=anchor==null?-1:anchor.optDouble(0,-1), y=anchor==null?-1:anchor.optDouble(1,-1);
-        String printed=t.optString("printed");
-        String desc=topic+"   ·   PDF "+n+(printed.isEmpty() || printed.equals(""+n)?"":"   ·   书本 "+printed);
-        add(new Item(s,kind,key,t.optString("g")+"  "+t.optString("t"),desc,path,n,x,y,""));
+    private void target(String s,String kind,String key,String topic,JsonObject t,SubjectData d) {
+        String p=str(t,"path"), text=str(t,"text");
+        int n=num(t,"p");
+        String title=or(join("  ",str(t,"g"),str(t,"t")),key);
+        d.hint=join(" · ",str(t,"tag"),str(t,"tip"),str(t,"basis"),str(t,"replay"));
+        if(p.isEmpty() && !text.isEmpty()) {
+            entry(s,kind,key,title,topic,d.content(text,"")); return;
+        }
+        if(!path(p) || !p.toLowerCase(Locale.ROOT).endsWith(".pdf") || n<1) return;
+        JsonArray a=list(t,"anchor");
+        double x=number(str(a,0),-1),y=number(str(a,1),-1);
+        if(x<0 || x>1 || y<0 || y>1) x=y=-1;
+        d.span=yes(t,"span");
+        String printed=str(t,"printed");
+        String desc=join(" · ",topic,"PDF "+n+(d.span?"–"+(n+1):""),printed.isEmpty() || printed.equals(""+n)?"":"书本 "+printed);
+        d.content(join("\n",desc,text),str(t,"reference"));
+        add(new Item(s,kind,key,title,desc,p,n,x,y,"",d));
+    }
+    List<String> kinds(String subject) {
+        Set<String> result=new LinkedHashSet<>();
+        result.add("全部"); result.add("待复习"); result.add("已记录");
+        for(Item i:groups.getOrDefault(subject,Collections.emptyList())) result.add(i.kind);
+        return new ArrayList<>(result);
+    }
+    String status(Item item) {
+        SubjectData d=item.data;
+        if(!d.issue.isEmpty()) return d.issue;
+        return d.status.label;
     }
     List<Item> filter(String subject,String kind,String query,String path,int page) {
         String q=query.trim().toLowerCase(Locale.ROOT);
+        String[] terms=q.split("\\s+");
+        boolean review=kind.equals("待复习"), logged=kind.equals("已记录");
+        long now=clock.millis();
         List<Item> hits=new ArrayList<>();
-        for(Item item:groups.get(subject)) {
-            if(kind.equals("本页")) { if(!item.path.equals(path)||item.page!=page) continue; }
-            else if(!kind.equals("全部")&&!kind.equals(item.kind)) continue;
-            if(q.isEmpty()||item.query.contains(q)) hits.add(item);
+        Set<String> found=review||logged?new HashSet<>():null;
+        outer: for(Item item:groups.getOrDefault(subject,Collections.emptyList())) {
+            if(kind.equals("本页")) {
+                if(!item.path.equals(path)||page<1||(item.page!=page&&!(item.data.span && item.page+1==page))) continue;
+            } else if(review) {
+                if(item.data.status.due>now || !item.data.issue.isEmpty()) continue;
+            } else if(logged) {
+                if(!item.data.status.recorded) continue;
+            } else if(!kind.equals("全部")&&!kind.equals(item.kind)) continue;
+            for(String term:terms) if(!item.query.contains(term)) continue outer;
+            if(found==null||found.add(item.data.key())) hits.add(item);
         }
         String number="第"+q+"题";
-        boolean numeric=q.matches("[0-9]+");
-        if(numeric&&subject.equals("数学")&&hits.stream().anyMatch(i->i.key.equals(q)||i.title.contains(number)))
+        if(q.matches("[0-9]+")&&subject.equals("数学")&&hits.stream().anyMatch(i->i.key.equals(q)||i.title.contains(number)))
             hits.removeIf(i->!i.key.equals(q)&&!i.title.contains(number));
-        hits.sort(Comparator.comparingInt((Item i)->{
+        if(review) {
+            // Capture comparator keys once. Submissions can finish on the scanner thread during a UI search.
+            Map<Item,Double> rank=new IdentityHashMap<>();
+            for(Item i:hits) {
+                SubjectData.Status st=i.data.status;
+                rank.put(i,st.due-st.priority*86400000d/2.2);
+            }
+            hits.sort(Comparator.comparingDouble(rank::get));
+        } else hits.sort(Comparator.comparingInt((Item i)->{
             boolean missing=i.page>0 && resolve(i.path)==null;
             int match=!q.isEmpty()&&(i.key.equalsIgnoreCase(q)||i.title.equalsIgnoreCase(q))?0:
                     !q.isEmpty()&&i.title.contains(number)?1:2;

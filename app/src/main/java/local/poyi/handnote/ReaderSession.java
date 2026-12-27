@@ -10,7 +10,15 @@ import java.util.concurrent.*;
 
 /** UI owns each page's edit history. Jobs capture document, index and version, never a mutable cursor. */
 final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
-    interface Host { void subjects(); void opened(); void library(); void error(String message); }
+    interface Host {
+        void subjects(); void opened(); void library(); void error(String message);
+        default void sync(){}
+        default void updateStatus(){}
+        default void persisted(Uri tree,String path,int page,String revision){}
+    }
+    public void sync(){ if(!writing())host.sync(); }
+    String status(){return status;}
+    String revision(){return doc==null?null:doc.store.observedRevision;}
     private static final ExecutorService files=Executors.newSingleThreadExecutor();
     private static final ExecutorService journal=Executors.newSingleThreadExecutor();
     private static final ExecutorService render=Executors.newSingleThreadExecutor();
@@ -316,6 +324,8 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         files.execute(()->{
             try {
                 InkStore.Page saved=p.owner.store.save(p.index+1,snapshot,version);
+                String stamp=p.owner.store.verifiedRevision;
+                if(stamp!=null)ui.post(()->host.persisted(p.owner.tree,p.owner.entry.path,p.index+1,stamp));
                 boolean external=saved.strokes!=snapshot.strokes && !saved.strokes.toString().equals(snapshot.strokes.toString());
                 ui.post(()->{
                     if(destroyed||p.owner!=doc)return;
@@ -365,7 +375,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
     }
     private void show(String message){
         if(destroyed || message.equals(status))return;
-        status=message; screen.status(message,message.contains("失败"));
+        status=message; screen.status(message,message.contains("失败"));host.updateStatus();
     }
     private static String reason(Throwable e) {
         if(e instanceof OutOfMemoryError)return "当前页面内存不足";

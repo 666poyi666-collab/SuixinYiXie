@@ -5,6 +5,7 @@
         android:largeScreens="true"
         android:xlargeScreens="true"
         android:requiresSmallestWidthDp="600" />
+    <queries><package android:name="com.github.catfriend1.syncthingfork" /></queries>
     <application
         android:theme="@style/AppTheme"
         android:label="@string/app_name"

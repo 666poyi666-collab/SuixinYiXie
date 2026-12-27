@@ -1,0 +1,6 @@
+{
+  "name": "sxxy-offline-math",
+  "private": true,
+  "version": "0.7.0",
+  "dependencies": { "katex": "0.19.4" }
+}

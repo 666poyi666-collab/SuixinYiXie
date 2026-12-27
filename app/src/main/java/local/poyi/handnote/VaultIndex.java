@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class VaultIndex {
+    final List<String> copies=new ArrayList<>();
     private final Map<String,Uri> inputs=new HashMap<>();
     final SubjectCatalog subjects=new SubjectCatalog();
 
@@ -71,6 +72,9 @@ final class VaultIndex {
                 if(name==null || name.startsWith(".")) continue;
                 if(Document.MIME_TYPE_DIR.equals(cursor.getString(2))) {
                     if(!name.equalsIgnoreCase("node_modules") && !(prefix.equals("生物语文/插件源码/")&&!name.equals("src"))) dirs.put(id,prefix+name+"/");
+                } else if(name.contains(".pdf.ink.sync-conflict-") || name.contains(".pdf.ink.json.sync-conflict-") ||
+                        name.contains(".pdf.ink.json.recovery-") || name.contains(".pdf.ink.json.recovered-")) {
+                    copies.add(prefix+name);
                 } else if(SubjectCatalog.INPUTS.contains(prefix+name)||SubjectCatalog.note(prefix+name)) {
                     inputs.put(prefix+name,DocumentsContract.buildDocumentUriUsingTree(tree,id));
                 } else if(name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {

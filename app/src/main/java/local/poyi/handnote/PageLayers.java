@@ -227,6 +227,17 @@ final class PageLayers {
         canvas.restoreToCount(old);
     }
 
+    void drawEditing(Canvas canvas,float x,float y,float zoom,InkSelection selection,
+                     double dx,double dy,InkGeometry line) {
+        if(selection.source!=strokes){draw(canvas,x,y,zoom);return;}
+        int save=canvas.save();
+        canvas.translate(x,y);canvas.scale(zoom,zoom);
+        canvas.drawBitmap(paper,null,pageBounds,imagePaint);
+        int w=paper.getWidth(),h=paper.getHeight();
+        history.drawEditing(canvas,selection.indices,(float)dx*w,(float)dy*h,line,w,h);
+        canvas.restoreToCount(save);
+    }
+
     private final Runnable refine=this::requestDetail;
     private void dropDetail() {
         viewRevision++; detail=null; detailPrefix=0; ui.removeCallbacks(refine);
@@ -282,8 +293,12 @@ final class PageLayers {
     }
 
     void candidates(float x, float y, float radius, java.util.BitSet out) {
-        history.candidates(x*paper.getWidth(),y*paper.getHeight(),
-                radius*paper.getWidth(),radius*paper.getHeight(),out);
+        candidates(x,y,radius,radius,out);
+    }
+
+    void candidates(double x,double y,double rx,double ry,java.util.BitSet out) {
+        int w=paper.getWidth(),h=paper.getHeight();
+        history.candidates((float)(x*w),(float)(y*h),(float)(rx*w),(float)(ry*h),out);
     }
 
     void suspend(){

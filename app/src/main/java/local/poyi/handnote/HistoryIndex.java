@@ -37,6 +37,7 @@ final class HistoryIndex<T extends HistoryIndex.Mark> {
 
     static final class Group<T extends Mark> {
         final ArrayList<T> marks = new ArrayList<>(GROUP_SIZE);
+        int start;
         float left = Float.POSITIVE_INFINITY, top = Float.POSITIVE_INFINITY;
         float right = Float.NEGATIVE_INFINITY, bottom = Float.NEGATIVE_INFINITY;
         boolean active = true;
@@ -94,7 +95,7 @@ final class HistoryIndex<T extends HistoryIndex.Mark> {
                 T mark = builder.build(strokes.optJSONObject(i), w, h);
                 ordered.add(mark);
                 indexErase(mark, i);
-                tail = append(tail, mark);
+                tail = append(tail, mark, i);
             }
         } else {
             replace(strokes);
@@ -111,9 +112,10 @@ final class HistoryIndex<T extends HistoryIndex.Mark> {
     T mark(int index) { return ordered.get(index); }
     T[] copyTo(T[] out) { return ordered.toArray(out); }
 
-    private Group<T> append(Group<T> tail, T mark) {
+    private Group<T> append(Group<T> tail, T mark, int index) {
         if (tail == null || tail.marks.size() == GROUP_SIZE) {
             tail = new Group<>();
+            tail.start = index;
             groups.add(tail);
         }
         tail.add(mark);
@@ -166,12 +168,14 @@ final class HistoryIndex<T extends HistoryIndex.Mark> {
             Group<T> old = starts.remove(next.get(i));
             if (old != null && old.matches(next, i)) {
                 old.active = true;
+                old.start = i;
                 groups.add(old);
                 for (T mark : old.marks) index(mark, groups.size() - 1);
                 i += old.marks.size();
                 tail = null;
             } else {
-                tail = append(tail, next.get(i++));
+                tail = append(tail, next.get(i), i);
+                i++;
             }
         }
     }
@@ -181,6 +185,8 @@ final class HistoryIndex<T extends HistoryIndex.Mark> {
     private static boolean sameDrawing(JSONObject a, JSONObject b) {
         boolean fountain = InkV3Adapter.fountain(a);
         if (fountain != InkV3Adapter.fountain(b)
+                || InkV3Adapter.alpha(a) != InkV3Adapter.alpha(b)
+                || InkV3Adapter.straightMarker(a) != InkV3Adapter.straightMarker(b)
                 || !a.optString("t", "").equals(b.optString("t", ""))
                 || !a.optString("c", "").equals(b.optString("c", ""))
                 || a.optDouble("w", fountain ? 1.5 : 2) != b.optDouble("w", fountain ? 1.5 : 2))
@@ -266,4 +272,18 @@ final class HistoryIndex<T extends HistoryIndex.Mark> {
     }
 
     Group<T> group(int index) { return groups.get(index); }
+
+    // A selected group can move into the viewport from outside its old bounds.
+    // Include it at its original z position, even after groups have been reused.
+    void includeSelected(BitSet selected,BitSet inView) {
+        int next=selected.nextSetBit(0);
+        for(int i=0;next>=0&&i<groups.size();i++) {
+            Group<T> group=groups.get(i);
+            int end=group.start+group.marks.size();
+            if(next<end) {
+                inView.set(i);
+                next=selected.nextSetBit(end);
+            }
+        }
+    }
 }

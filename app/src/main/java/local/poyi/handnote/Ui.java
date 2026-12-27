@@ -12,9 +12,32 @@ import android.view.*;
 import android.widget.*;
 
 final class Ui {
-    static final int PAPER=0xffffffff, TEXT=0xff192339, SUB=0xff53637b, FAINT=0xff75839a,
-            SOFT=0xfff3f5f9, LINE=0xffe1e6ef, BLUE=0xff3556d7, TINT=0xffe9efff,
-            GREEN=0xff19775d, GOLD=0xffd28a18, ERROR=0xffb63b35;
+    static int PAPER, TEXT, SUB, FAINT, SOFT, LINE, BLUE, TINT, GREEN, GOLD, ERROR, RAIL, NIGHT_SKY;
+    static boolean dark, warm;
+    static { palette(0); }
+    // Reapply once when the activity rebuilds its view hierarchy. Ink colors are document data.
+    static void palette(int choice) {
+        dark=choice==2; warm=choice==1;
+        PAPER=dark?0xff181c25:warm?0xfffffbf1:0xffffffff;
+        RAIL=dark?0xff13161e:warm?0xfff6f0e3:0xfff6f8fc;
+        SOFT=dark?0xff252b37:warm?0xfff4efe3:0xfff2f5f9;
+        LINE=dark?0xff333b49:warm?0xffe5decd:0xffe4e9f2;
+        TEXT=dark?0xffeef2fc:warm?0xff322f2b:0xff19233a;
+        SUB=dark?0xffb3bed2:warm?0xff655f52:0xff546077;
+        FAINT=dark?0xff98a4bd:warm?0xff827866:0xff727e94;
+        BLUE=dark?0xff9eb7ff:0xff315bea;
+        TINT=dark?0xff26375b:warm?0xffe6e9f6:0xffe6edff;
+        GREEN=dark?0xff6ad9bc:0xff09765f;
+        GOLD=dark?0xffffbf62:0xffaf6405;
+        ERROR=dark?0xffff9792:0xffc13742;
+        NIGHT_SKY=dark?0xff242f4f:warm?0xffebe6d7:0xffe8f1ff;
+    }
+    static int blend(int c1,int c2,float ratio) {
+        return android.graphics.Color.rgb(
+            Math.round(android.graphics.Color.red(c1)*(1-ratio)+android.graphics.Color.red(c2)*ratio),
+            Math.round(android.graphics.Color.green(c1)*(1-ratio)+android.graphics.Color.green(c2)*ratio),
+            Math.round(android.graphics.Color.blue(c1)*(1-ratio)+android.graphics.Color.blue(c2)*ratio));
+    }
     final Context c;
     final float density;
     final int width;
@@ -61,6 +84,7 @@ final class Ui {
     TextView text(String s,int size,int color,boolean bold) {
         TextView v=new TextView(c);
         v.setText(s); v.setTextSize(size); v.setTextColor(color);
+        v.setElegantTextHeight(false);
         v.setGravity(Gravity.CENTER_VERTICAL); v.setIncludeFontPadding(false);
         v.setMaxLines(1); v.setEllipsize(TextUtils.TruncateAt.END);
         if(bold) v.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));
@@ -78,9 +102,30 @@ final class Ui {
     }
     void label(View v,String text) { v.setContentDescription(text); v.setTooltipText(text); }
     TextView primary(String s,Runnable click) {
-        TextView b=text(s,15,PAPER,true);
-        b.setGravity(Gravity.CENTER); tap(b,BLUE,12,click); return b;
+        TextView b=text(s,14,0xffffffff,true);
+        b.setGravity(Gravity.CENTER); tap(b,0xff315bea,12,click); return b;
     }
+    TextView center(String s,int size,int color,boolean bold) {
+        TextView v=text(s,size,color,bold); v.setGravity(Gravity.CENTER); return v;
+    }
+    void press(View box) {
+        box.setOnTouchListener((view,event)->{
+            int what=event.getActionMasked();
+            if(what==MotionEvent.ACTION_DOWN || what==MotionEvent.ACTION_UP || what==MotionEvent.ACTION_CANCEL) {
+                float factor=what==MotionEvent.ACTION_DOWN?.975f:1f;
+                view.animate().scaleX(factor).scaleY(factor).setDuration(factor==1?145:90).start();
+            }
+            return false;
+        });
+    }
+    void appear(View box,boolean side) {
+        box.animate().cancel();
+        box.setAlpha(.38f);
+        if(side) box.setTranslationX(-d(18)); else box.setTranslationY(d(9));
+        box.animate().alpha(1).translationX(0).translationY(0).setDuration(210)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.7f)).start();
+    }
+
     /** Small anchored lists share one appearance and scroll when the IME limits the space. */
     final class Menu {
         final LinearLayout body=col();
@@ -113,8 +158,8 @@ final class Ui {
             ScrollView scroll=new ScrollView(c);
             scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
             window.setContentView(scroll);
-            window.setBackgroundDrawable(shape(PAPER,13,LINE));
-            window.setElevation(d(7));
+            window.setBackgroundDrawable(shape(PAPER,18,LINE));
+            window.setElevation(d(10));
             window.setWidth(w);
             window.setFocusable(true);
             window.setOutsideTouchable(true);

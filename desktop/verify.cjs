@@ -16,6 +16,9 @@ const replace=(s,before,after)=>{assert.equal(s.split(before).length,2,before);r
 function patch() {
   let body=replace(code,"function buildGeometry(stroke, height) {",
     "function buildGeometry(stroke, height) {\n  if(matches(stroke))return sxxy(stroke,height);");
+  // Only the tablet profile carries the new numeric opacity. Older tools and files are unchanged.
+  body=replace(body,"export function opacity(stroke) {",
+      'export function opacity(stroke) {\n  if(stroke.penProfile==="android" && stroke.input===2 && stroke.engine===2 && Number.isFinite(stroke.opacity) && stroke.opacity>=0 && stroke.opacity<=1)return stroke.opacity;');
   body=replace(body,"emitStroke(path, ink.xs, ink.ys, ink.rs);",
       "if(ink.sxxyOutline)paintOutline(path,ink.sxxyOutline);else emitStroke(path,ink.xs,ink.ys,ink.rs);");
   body=replace(body,"  emitStroke({","  const sink = {");
@@ -33,6 +36,11 @@ function pluginSource(file, enhanced) {
       "  parseReviewDraft(text) { return parseInkDraft(text, 4); }\n\n  async readDraft(path) {");
     return replace(body,"    bridge.renderPage = renderPage;",
       '    if (typeof bridge.renderReviewedPage !== "function") bridge.renderPage = renderPage;');
+  }
+  if(file===path.join(bundle,"src/pdf-review-sync.js")) {
+    const src=replace(read(file),"    for (const path of files.slice(0, 100)) {",
+      "    await replyToChecks(this, files, isReady);\n    for (const path of files.slice(0, 100)) {");
+    return 'import {replyToChecks} from '+JSON.stringify(path.join(__dirname,"tablet-check.mjs"))+';\n'+src;
   }
   if(file===path.join(bundle,"src/pdf-review.js")) {
     return replace(read(file),"const marks = await readAiMarks(plugin.app.vault.adapter, aiMarkPath(file.path, page)).catch(() => []);",
@@ -87,6 +95,24 @@ function build(entry,target,enhanced) {
       assert.deepEqual(current.inkAppearance(legacy,height),old.inkAppearance(legacy,height));
     }
   }
+  for(const t of ["pen","shape","highlighter"]) {
+    const stroke={engine:2,input:2,pressure:t==="pen",penProfile:"android",t,w:t==="highlighter"?12:1.5,
+      c:"#2451E9",p:[[.13,.2,.5,0],[.67,.33,.5,32]],straight:t==="highlighter"};
+    for(const opacity of [0,.05,.32,.75,1]) {
+      const result=current.inkAppearance({...stroke,opacity},1414);
+      assert.equal(result.alpha,opacity);assert.equal(result.fill,stroke.c);
+      assert.ok(result.d&&!/NaN|Infinity/.test(result.d));
+    }
+    for(const opacity of [-1,1.2,"0.2",null,undefined]) {
+      assert.equal(current.opacity({...stroke,opacity}),old.opacity(stroke));
+    }
+    assert.equal(current.opacity({...stroke,opacity:.4,penProfile:"desktop"}),old.opacity(stroke));
+    if(t==="shape") {
+      const g=current.geometry(stroke,1414);
+      compare(g.xs,[130,670]);compare(g.ys,[282.8,466.62]);compare(g.rs,[.75,.75]);
+    }
+  }
+  console.log("Checked tablet opacity, legacy defaults and two-point figure geometry");
   const local=process.env.HANDNOTE_TEST_DIR;
   if(local) for(const [tag,page] of [["math",258],["chem",1],["sx",5],["sx",6]]) {
     const file=path.join(local,tag+"-tablet.json");if(!fs.existsSync(file))continue;
@@ -99,9 +125,10 @@ function build(entry,target,enhanced) {
   console.log({strokes:samples.length,values,max});
   await build("main.cjs",path.join(dir,"plugin/main.js"),true);
   await build("pdf-review.js",path.join(dir,"review.cjs"),true);
+  await build("pdf-review-sync.js",path.join(dir,"sync.cjs"),true);
   const manifest=JSON.parse(read(path.join(bundle,"manifest.json")));
   assert.equal(manifest.version,"0.5.30","Recheck the PDF Ink base version before adapting it");
-  fs.writeFileSync(path.join(dir,"plugin/manifest.json"),JSON.stringify({...manifest,version:"0.5.31"},null,2)+"\n");
+  fs.writeFileSync(path.join(dir,"plugin/manifest.json"),JSON.stringify({...manifest,version:"0.5.32"},null,2)+"\n");
   for(const name of ["review_render.py","HANDNOTE-LICENSE","PDF-LIB-LICENSE.md"])
     fs.copyFileSync(path.join(bundle,name),path.join(dir,"plugin",name));
 })().catch(e=>{console.error(e);process.exitCode=1;});

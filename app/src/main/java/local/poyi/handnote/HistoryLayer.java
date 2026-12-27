@@ -120,12 +120,50 @@ final class HistoryLayer {
     }
 
     void draw(Canvas canvas) {
+        drawEditing(canvas,null,0,0,null,0,0);
+    }
+
+    // Old ink is already baked into the bitmap. During a drag, reuse unaffected
+    // vector groups and preview only the changed geometry, in painter order.
+    private final Rect movedClip=new Rect();
+    void drawEditing(Canvas canvas,BitSet selected,float dx,float dy,InkGeometry line,int w,int h) {
         if (!canvas.getClipBounds(clip)) return;
         BitSet visible = index.query(clip.left, clip.top, clip.right, clip.bottom);
+        if(selected!=null) {
+            index.includeSelected(selected,visible);
+            movedClip.left=(int)Math.floor(clip.left-dx);
+            movedClip.top=(int)Math.floor(clip.top-dy);
+            movedClip.right=(int)Math.ceil(clip.right-dx);
+            movedClip.bottom=(int)Math.ceil(clip.bottom-dy);
+        }
         boolean hardware = Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated();
         frame++;
         for (int i = visible.nextSetBit(0); i >= 0; i = visible.nextSetBit(i + 1)) {
             Group<Stroke> group = index.group(i);
+            if(selected!=null) {
+                int next=selected.nextSetBit(group.start);
+                if(next>=0&&next<group.start+group.marks.size()) {
+                    int save=canvas.save();
+                    boolean moved=false;
+                    for(int k=0;k<group.marks.size();k++) {
+                        Stroke s=group.marks.get(k);
+                        boolean moving=selected.get(group.start+k);
+                        if(moving&&line!=null) {
+                            paint.setColor(s.color);paint.setStyle(Paint.Style.STROKE);
+                            paint.setStrokeWidth(s.width);
+                            canvas.drawLine((float)line.ax*w,(float)line.ay*h,(float)line.bx*w,(float)line.by*h,paint);
+                            continue;
+                        }
+                        if(moved!=moving) {
+                            canvas.translate(moving?dx:-dx,moving?dy:-dy);
+                            moved=moving;
+                        }
+                        drawMark(canvas,s,paint,moving?movedClip:clip);
+                    }
+                    canvas.restoreToCount(save);
+                    continue;
+                }
+            }
             Display d = cache.get(group);
             if (d != null && !d.usable(hardware)) {
                 displayBytes -= d.bytes;
@@ -201,7 +239,7 @@ final class HistoryLayer {
             JSONArray points = s == null ? null : s.optJSONArray("p");
             if (points == null || points.length() == 0) return;
             fill = InkV3Adapter.fountain(s);
-            int alpha = fill ? 255 : "highlighter".equals(s.optString("t", "")) ? 82 : 235;
+            int alpha = InkV3Adapter.alpha(s);
             try { color = Color.parseColor(s.optString("c", "#2457D6")); }
             catch (IllegalArgumentException | IndexOutOfBoundsException invalid) { color = Color.BLUE; }
             color = (color & 0xffffff) | (alpha << 24);
@@ -217,10 +255,13 @@ final class HistoryLayer {
                 if (path.isEmpty()) return;
                 path.computeBounds(bounds, true);
             } else {
-                width = Math.max(1.2f, (float)s.optDouble("w", 2) * w / 1000f);
-                if (!Float.isFinite(width)) width = 1.2f;
+                width = InkPainter.width(s.optDouble("w", 2),w);
+                String tool=s.optString("t","");
+                if(!"shape".equals(tool)&&!"highlighter".equals(tool))width=Math.max(1.2f,width);
+                boolean straight=InkV3Adapter.straightMarker(s);
                 int count = 0;
                 for (int i = 0; i < points.length(); i++) {
+                    if(straight&&i>0)i=points.length()-1;
                     JSONArray p = points.optJSONArray(i);
                     if (p == null) continue;
                     float px = (float)p.optDouble(0) * w, py = (float)p.optDouble(1) * h;

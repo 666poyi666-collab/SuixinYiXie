@@ -4,12 +4,13 @@ import android.annotation.TargetApi;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.RenderNode;
 import android.os.Build;
 import java.util.ArrayList;
 import org.json.JSONArray;
 
-/** UI-thread preview for a single opaque fountain contact in bitmap coordinates. */
+/** UI-thread preview for a fountain contact in bitmap coordinates. */
 final class LiveFountain {
     private static final int CHUNK_POINTS = 48;
 
@@ -47,6 +48,8 @@ final class LiveFountain {
 
     private final ArrayList<Block> prefix = new ArrayList<>();
     private final Path tail = new Path();
+    private final RectF prefixBounds=new RectF(), inkBounds=new RectF();
+    private int bounded;
     private InkPainter openChunk, tailPainter;
     private IncrementalStroke stroke;
     private JSONArray source;
@@ -58,6 +61,8 @@ final class LiveFountain {
         stroke = null;
         parsed = emitted = 0;
         prefix.clear();
+        bounded=0;
+        prefixBounds.setEmpty();
         openChunk = tailPainter = null;
         tail.rewind();
     }
@@ -95,8 +100,29 @@ final class LiveFountain {
             // Show the exact contour that lifting the pen right now would commit.
             if (stroke.update(true)) updatePaths(canvas);
         }
-        for (int i = 0; i < prefix.size(); i++) prefix.get(i).draw(canvas, paint);
-        if (!tail.isEmpty()) canvas.drawPath(tail, paint);
+        // Adjacent blocks overlap at joins. Apply translucent ink once to the
+        // combined silhouette. Opaque and short strokes need no extra layer.
+        int alpha=paint.getAlpha();
+        int save=-1;
+        if(alpha<255&&!prefix.isEmpty()) {
+            // Bound the extra layer to this contact, not the whole tablet display.
+            while(bounded<prefix.size()) {
+                prefix.get(bounded++).path.computeBounds(inkBounds,true);
+                prefixBounds.union(inkBounds.left,inkBounds.top,inkBounds.right,inkBounds.bottom);
+            }
+            tail.computeBounds(inkBounds,true);
+            inkBounds.union(prefixBounds.left,prefixBounds.top,prefixBounds.right,prefixBounds.bottom);
+            float pad=2/Math.max(.001f,viewScale);
+            inkBounds.left-=pad;inkBounds.top-=pad;inkBounds.right+=pad;inkBounds.bottom+=pad;
+            save=canvas.saveLayerAlpha(inkBounds,alpha);
+        }
+        if(save>=0)paint.setAlpha(255);
+        try {
+            for (int i = 0; i < prefix.size(); i++) prefix.get(i).draw(canvas, paint);
+            if (!tail.isEmpty()) canvas.drawPath(tail, paint);
+        } finally {
+            if(save>=0){paint.setAlpha(alpha);canvas.restoreToCount(save);}
+        }
     }
 
     private void updatePaths(Canvas canvas) {

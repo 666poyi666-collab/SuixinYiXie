@@ -8,8 +8,8 @@ android {
         applicationId 'local.poyi.handnote'
         minSdk 26
         targetSdk 36
-        versionCode 6
-        versionName '0.6.0'
+        versionCode 7
+        versionName '0.7.0'
     }
 }
 
@@ -26,6 +26,26 @@ if (project.hasProperty('handnoteAsciiBuild')) {
 tasks.withType(Test).configureEach {
     inputs.property('fixtures', System.getenv('HANDNOTE_TEST_DIR') ?: '')
     if (System.getenv('HANDNOTE_TEST_DIR')) outputs.upToDateWhen { false }
+}
+
+// Offline typesetting is limited to explicit math in study cards. No WebView is on the PDF canvas.
+def mathPackage = rootProject.file('tools/formulas/node_modules/katex')
+def mathAssets = layout.buildDirectory.dir('generated/sxxyFormulaAssets')
+def prepareOfflineMath = tasks.register('prepareOfflineMath', Sync) {
+    inputs.file(rootProject.file('tools/formulas/package-lock.json'))
+    from(mathPackage) {
+        include 'LICENSE', 'dist/katex.min.js', 'dist/katex.min.css', 'dist/contrib/auto-render.min.js', 'dist/fonts/*.woff2'
+        into 'formula'
+    }
+    into mathAssets
+}
+android.sourceSets.main.assets.srcDir(mathAssets)
+tasks.named('preBuild').configure {
+    dependsOn prepareOfflineMath
+    doFirst {
+        def js = new File(mathPackage, 'dist/katex.min.js')
+        if (!js.isFile()) throw new GradleException('请先从工程根目录执行 npm ci --prefix tools/formulas --ignore-scripts')
+    }
 }
 
 if (project.hasProperty('sxxyMeasure')) {

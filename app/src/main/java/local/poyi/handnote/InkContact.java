@@ -9,14 +9,42 @@ final class InkContact {
     final PenProfile pen;
     final JSONArray samples=new JSONArray();
     private final Pressure pressureFilter;
+    private final boolean hold, snap;
+    private final PenProfile.Kind direct;
+    private final double height, dpU;
+    private long latest, deadline;
+    private double anchorX,anchorY;
+    private boolean held;
+    InkGeometry figure;
     private double lastRaw;
     private boolean ended;
     InkContact(int pointer,long start,PenProfile frozen) {
+        this(pointer,start,frozen,1,false,false,false);
+    }
+    InkContact(int pointer,long start,PenProfile frozen,double density,boolean hold,boolean snap,boolean straightMarker) {
         this.pointer=pointer;this.start=start;this.pen=frozen;
+        latest=start;
+        height=frozen.pageHeightU>0?frozen.pageHeightU:1000;
+        dpU=density/frozen.captureScale;
+        direct=frozen.kind.shape()?frozen.kind:
+                straightMarker&&frozen.kind==PenProfile.Kind.HIGHLIGHTER?PenProfile.Kind.LINE:null;
+        this.hold=hold&&direct==null;
+        this.snap=snap;
         pressureFilter=frozen.stabilize?new Pressure(frozen.pageHeightU):null;
     }
     boolean accept(int id,long when,double x,double y,double pressure,double tilt,double angle) {
-        if(ended||id!=pointer||when<start||!Double.isFinite(x)||!Double.isFinite(y)||x<0||x>1||y<0||y>1) return false;
+        if(ended||id!=pointer||when<latest||!InkGeometry.inside(x,y))return false;
+        latest=when;
+        if(figure!=null) {
+            if(held&&!moved(x,y))return false;
+            held=false;
+            figure.end(x,y);
+            return true;
+        }
+        if(direct!=null) {
+            figure=new InkGeometry(direct,x,y,height,snap);
+            return true;
+        }
         long t=when-start;
         JSONArray last=samples.optJSONArray(samples.length()-1);
         double raw=Double.isFinite(pressure)?FountainV2.unit(pressure):.6;
@@ -27,13 +55,38 @@ final class InkContact {
             samples.put(new JSONArray().put(x).put(y).put(p).put(t)
                     .put(Double.isFinite(tilt)?tilt:0).put(Double.isFinite(angle)?angle:0));
             lastRaw=raw;
+            // Pressure-only events and sub-threshold wobble do not restart a dwell.
+            if(hold&&(last==null||moved(x,y))) {
+                anchorX=x;anchorY=y;
+                deadline=when+InkGeometry.HOLD_MS;
+            }
             return true;
         } catch(JSONException e) { throw new IllegalStateException(e); }
+    }
+    private boolean moved(double x,double y) {
+        double dx=(x-anchorX)*1000,dy=(y-anchorY)*height;
+        return dx*dx+dy*dy>=4*dpU*dpU;
+    }
+    long holdDeadline() {
+        return !ended&&figure==null&&samples.length()>=4?deadline:0;
+    }
+    boolean tryHold(long now) {
+        if(holdDeadline()==0||now<deadline)return false;
+        deadline=0;
+        if(!InkGeometry.nearLine(samples,height,dpU))return false;
+        JSONArray a=samples.optJSONArray(0),b=samples.optJSONArray(samples.length()-1);
+        figure=new InkGeometry(PenProfile.Kind.LINE,a.optDouble(0),a.optDouble(1),height,snap);
+        anchorX=b.optDouble(0);anchorY=b.optDouble(1);
+        figure.end(anchorX,anchorY);
+        held=true;
+        return true;
     }
     JSONObject finish(boolean cancel,String id) throws JSONException {
         if(ended)return null;
         ended=true;
-        return cancel||samples.length()==0?null:InkV3Adapter.encode(id,pen,samples);
+        if(cancel)return null;
+        if(figure!=null)return figure.sized(3*dpU)?InkV3Adapter.figure(id,pen,figure):null;
+        return samples.length()==0?null:InkV3Adapter.encode(id,pen,samples);
     }
 
     /**

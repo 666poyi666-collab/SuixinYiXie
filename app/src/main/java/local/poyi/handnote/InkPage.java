@@ -15,20 +15,24 @@ final class InkPage {
     static JSONArray read(InputStream input, int page) throws Exception {
         try (JsonReader r = new JsonReader(new BufferedReader(new InputStreamReader(input,
                 StandardCharsets.UTF_8.newDecoder()), 65536))) {
-            return process(r, page, null, null);
+            return process(r, page, null, null,null);
         }
     }
 
     static void write(InputStream input, int page, JSONArray strokes, OutputStream output) throws Exception {
+        write(input,page,strokes,output,UUID.randomUUID().toString().replace("-",""));
+    }
+    static void write(InputStream input, int page, JSONArray strokes, OutputStream output, String newRevision) throws Exception {
+        if(!newRevision.matches("[a-f0-9]{32}"))throw new IOException("无效笔迹版本");
         try (JsonReader r = new JsonReader(new BufferedReader(new InputStreamReader(input,
                 StandardCharsets.UTF_8.newDecoder()), 65536));
              JsonWriter w = new JsonWriter(new BufferedWriter(new OutputStreamWriter(output,
                      StandardCharsets.UTF_8), 65536))) {
-            process(r, page, w, strokes);
+            process(r, page, w, strokes,newRevision);
         }
     }
 
-    private static JSONArray process(JsonReader r, int page, JsonWriter w, JSONArray replacement) throws Exception {
+    private static JSONArray process(JsonReader r, int page, JsonWriter w, JSONArray replacement,String newRevision) throws Exception {
         r.setStrictness(Strictness.STRICT);
         String key = Integer.toString(page);
         JSONArray result = new JSONArray();
@@ -47,7 +51,7 @@ final class InkPage {
                 r.skipValue();
             } else if (field.equals("pages")) {
                 if (w != null) {
-                    w.name("reviewRevision").value(UUID.randomUUID().toString().replace("-", ""));
+                    w.name("reviewRevision").value(newRevision);
                     w.name(field).beginObject();
                 }
                 Set<String> keys = new HashSet<>();
