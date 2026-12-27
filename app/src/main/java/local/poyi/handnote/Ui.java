@@ -77,6 +77,9 @@ final class Ui {
         tap(v,0,10,click); return v;
     }
     void label(View v,String text) { v.setContentDescription(text); v.setTooltipText(text); }
+    TextView center(String s,int size,int color,boolean bold) {
+        TextView v=text(s,size,color,bold);v.setGravity(Gravity.CENTER);return v;
+    }
     TextView primary(String s,Runnable click) {
         TextView b=text(s,15,PAPER,true);
         b.setGravity(Gravity.CENTER); tap(b,BLUE,12,click); return b;

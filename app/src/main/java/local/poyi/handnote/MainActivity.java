@@ -27,6 +27,12 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     private SubjectPanel panel;
     private final SubjectPanel.State study=new SubjectPanel.State();
     private Uri tree;
+    private AppUpdates updater;
+    boolean canUpdate(){
+        return !isFinishing()&&!isDestroyed()&&session!=null&&!session.active()&&!session.loading()
+                &&!session.hasChanges()&&!session.writing()&&!study.open;
+    }
+    @Override public void updates(){if(canUpdate()){library.hideKeyboard();updater.open();}}
     private boolean scanning, pendingSubjects;
     private String vaultName="";
 
@@ -37,6 +43,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         session=new ReaderSession(this,prefs,this);
         String saved=prefs.getString("treeUri",null);
         tree=saved==null?null:Uri.parse(saved);
+        updater=new AppUpdates(this,tree);
         build();
         if(tree!=null) reload();
         if(Build.VERSION.SDK_INT>=33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -49,6 +56,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         ui.inset(root);
         panel=new SubjectPanel(ui,study,this::selectStudy);
         library=new LibraryScreen(ui,model,prefs,previews,this);
+        updater.attach(library);
         reader=session.attach(ui,previews);
         root.addView(library.root,new FrameLayout.LayoutParams(-1,-1));
         root.addView(reader.root,new FrameLayout.LayoutParams(-1,-1));
@@ -91,7 +99,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
             else getContentResolver().takePersistableUriPermission(selected,Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
         catch(SecurityException e) { error("请重新授权讲义目录"); return; }
-        tree=selected; prefs.edit().putString("treeUri",tree.toString()).apply();
+        tree=selected;updater.change(tree); prefs.edit().putString("treeUri",tree.toString()).apply();
         reload();
     }
     @Override public void reload() {
@@ -182,8 +190,10 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     // registered in onCreate, including predictive back on Android 16.
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() { back(); }
-    @Override protected void onPause() { session.pause(); super.onPause(); }
+    @Override protected void onResume() {super.onResume();updater.resume();}
+    @Override protected void onPause() { updater.pause();session.pause(); super.onPause(); }
     @Override protected void onDestroy() {
+        updater.close();
         scanner.shutdownNow(); previews.close(); session.close(); super.onDestroy();
     }
 }
