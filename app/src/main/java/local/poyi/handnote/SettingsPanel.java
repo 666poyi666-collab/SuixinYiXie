@@ -99,7 +99,7 @@ final class SettingsPanel {
                 try{version=host.getPackageManager().getPackageInfo(host.getPackageName(),0).versionName;}
                 catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
                 link("检查更新","当前版本  "+version,host::updates);
-                note("更新包通过已授权的讲义库接收。安装前会校验内容和签名。");
+                note("通过 GitHub 私有发布检查更新，包含预览版。与讲义库同步相互独立。");
                 break;
         }
         u.gap(body,16);

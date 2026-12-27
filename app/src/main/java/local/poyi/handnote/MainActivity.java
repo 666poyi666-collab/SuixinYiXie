@@ -125,7 +125,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         session=new ReaderSession(this,prefs,this);
         String saved=prefs.getString("treeUri",null);
         tree=saved==null?null:Uri.parse(saved);
-        updater=new AppUpdates(this,tree);
+        updater=new AppUpdates(this);
         watch=new ShelfWatch(getContentResolver(),this::inspectShelf);
         attachMonitor();
         build();
@@ -230,7 +230,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
             else getContentResolver().takePersistableUriPermission(selected,Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
         catch(SecurityException e) { error("请重新授权讲义目录"); return; }
-        tree=selected;updater.change(tree); prefs.edit().putString("treeUri",tree.toString()).apply();
+        tree=selected; prefs.edit().putString("treeUri",tree.toString()).apply();
         watch.attach(tree,foreground);
         model.row=model.inset=0;
         attachMonitor();

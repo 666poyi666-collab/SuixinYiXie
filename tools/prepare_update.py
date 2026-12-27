@@ -1,4 +1,4 @@
-"""Prepare a private tablet release, optionally delivering the verified bytes to a synced vault."""
+"""Prepare an APK and manifest for a private GitHub Release. No vault writes or remote publishing."""
 import argparse
 import hashlib
 import json
@@ -42,12 +42,11 @@ def inspect(apk, tools):
     return int(info[2]), name, fingerprints
 
 
-def publish_file(target, content, replace=False):
+def publish_file(target, content):
     if target.exists():
         if target.read_bytes() == content:
             return
-        if not replace:
-            raise ValueError("同名文件内容不同，停止")
+        raise ValueError("同名文件内容不同，停止")
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".sxxy-", suffix=".part", delete=False) as temp:
         temp.write(content)
         temp.flush()
@@ -64,7 +63,6 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--notes", required=True)
     parser.add_argument("--channel", choices=["preview", "stable"], default="preview")
-    parser.add_argument("--deliver-to", type=Path, help="已授权的同步库根目录。省略时只生成本地文件")
     args = parser.parse_args()
     if not (1 <= len(args.notes.strip()) <= 330) or re.search(r"[\x00-\x08\x0b-\x1f\u202a-\u202e\u2066-\u2069]", args.notes):
         raise ValueError("请提供简短的更新说明")
@@ -79,34 +77,24 @@ def main():
         shutil.copyfile(args.previous, previous)
         code, version, signer = inspect(new, tools)
         old_code, old_name, original = inspect(previous, tools)
-        if signer != original or code <= old_code or version == old_name:
+        if (signer != original or code <= old_code or
+                tuple(map(int, version.split("."))) <= tuple(map(int, old_name.split(".")))):
             raise ValueError("需要同签名且递增版本的安装包")
     digest = hashlib.sha256(data).hexdigest()
-    name = f"sxxy-{code}-{digest[:12]}.apk"
+    name = f"SuixinYiXie-{version}.apk"
     meta = dict(schema=1, package=APP, versionCode=code, versionName=version, channel=args.channel,
                 bytes=len(data), sha256=digest, notes=args.notes.strip())
     raw = (json.dumps(meta, ensure_ascii=False, indent=2) + "\n").encode()
-    targets = [args.output.resolve()]
-    if args.deliver_to:
-        root = args.deliver_to.resolve(strict=True)
-        if not (root / ".obsidian").is_dir():
-            raise ValueError("不是 Obsidian 库")
-        delivery = root / ".sxxy-updates"
-        if delivery.resolve().parent != root:
-            raise ValueError("分发目录必须位于指定仓库内")
-        targets.append(delivery)
-    for folder in targets:
-        folder.mkdir(parents=True, exist_ok=True)
-        index = folder / "latest.json"
-        if any(folder.glob("*sync-conflict*")):
-            raise ValueError("更新目录中出现同步冲突，先保留并核对")
-        if index.exists():
-            old = json.loads(index.read_text("utf8"))
-            if old.get("package") != APP or (old["versionCode"] >= code and old != meta):
-                raise ValueError("拒绝退版或替换同版本的不同内容")
-        publish_file(folder / name, data)
-        publish_file(index, raw, replace=True)
-        print(folder.name, version, name, digest)
+    folder = args.output.resolve()
+    if any((p / ".obsidian").is_dir() or p.name == ".sxxy-updates" for p in (folder, *folder.parents)):
+        raise ValueError("GitHub 发布附件请输出到独立构建目录")
+    folder.mkdir(parents=True, exist_ok=True)
+    index = folder / "latest.json"
+    if index.exists() and index.read_bytes() != raw:
+        raise ValueError("请使用单独的版本目录，已有清单保持不变")
+    publish_file(folder / name, data)
+    publish_file(index, raw)
+    print(folder.name, version, name, digest)
 
 
 if __name__ == "__main__":

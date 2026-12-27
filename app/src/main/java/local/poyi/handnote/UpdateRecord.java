@@ -5,9 +5,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import org.json.*;
 
-/** A local sync manifest is an untrusted hint. It never selects a URL or a directory. */
+/** A release manifest never chooses the download origin or destination. */
 final class UpdateRecord {
-    static final String FOLDER=".sxxy-updates", INDEX="latest.json";
+    static final String INDEX="latest.json";
     static final int LIMIT=64*1024*1024;
     final int code,size;
     final String name,digest,summary,channel,file;
@@ -34,7 +34,7 @@ final class UpdateRecord {
                     ||summary.length()>680||summary.isEmpty()||summary.matches("(?s).*[\\x00-\\x08\\x0b-\\x1f\\u202a-\\u202e\\u2066-\\u2069].*"))
                 throw new JSONException("版本信息不匹配");
             file="sxxy-"+code+"-"+digest.substring(0,12)+".apk";
-        }catch(JSONException invalid){throw new IOException("版本清单不完整，请等同步完成后重试。",invalid);}
+        }catch(JSONException invalid){throw new IOException("版本清单不完整，请在 GitHub 核对发布附件。",invalid);}
     }
     boolean newerThan(long installed){return code>installed;}
     void copyAndVerify(InputStream in,OutputStream out)throws IOException {
@@ -42,12 +42,12 @@ final class UpdateRecord {
         try{hash=MessageDigest.getInstance("SHA-256");}catch(NoSuchAlgorithmException ex){throw new IOException("无法核对安装包。",ex);}
         byte[] buffer=new byte[32768];int count=0;
         for(int n;(n=in.read(buffer))!=-1;){
-            if(n>size-count)throw new IOException("安装包大小异常，请重新同步。");
+            if(n>size-count)throw new IOException("安装包大小异常，请重新下载。");
             count+=n;hash.update(buffer,0,n);out.write(buffer,0,n);
         }
         if(count!=size)throw new IOException("安装包还没收全，请稍后重试。");
         StringBuilder actual=new StringBuilder();
         for(byte b:hash.digest())actual.append(Character.forDigit((b>>4)&15,16)).append(Character.forDigit(b&15,16));
-        if(!digest.contentEquals(actual))throw new IOException("安装包校验失败，请重新同步。");
+        if(!digest.contentEquals(actual))throw new IOException("安装包校验失败，请重新下载。");
     }
 }
