@@ -1,0 +1,9 @@
+{
+  "id": "obsidian-ai-bridge",
+  "name": "AI Bridge (MCP)",
+  "version": "0.2.0",
+  "minAppVersion": "1.8.0",
+  "description": "按文件和物理页读取 PDF 手写快照，支持经确认的批改标记和错题重做。",
+  "author": "大肥鱼",
+  "isDesktopOnly": true
+}

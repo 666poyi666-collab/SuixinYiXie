@@ -1,0 +1,39 @@
+.ai-bridge-status {
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-bridge-status.is-error {
+  color: var(--text-error);
+}
+
+.ai-bridge-steps {
+  margin: 8px 0 16px;
+  padding-left: 22px;
+}
+
+.ai-bridge-steps li {
+  margin: 4px 0;
+}
+
+.ai-bridge-url {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ai-bridge-url code {
+  font-size: 0.85em;
+}
+
+.ai-bridge-log {
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--background-secondary);
+  font-size: 0.8em;
+  white-space: pre-wrap;
+}

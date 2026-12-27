@@ -9,6 +9,8 @@ vault = Path(os.environ['HANDNOTE_PDF_ROOT'])
 inputs = [
     ('math', '数学/2000题/一数解题大师2000题（2027·基础中档）/03_整册合订本/整册_题目册_2027解题大师2000题（基础中档）.pdf', 258),
     ('chem', '化学/28届第十一节物质的量浓度-课后作业.pdf', 1)]
+if '257' in json.loads((fixtures/'math-tablet.json').read_bytes())['pages']:
+    inputs.insert(0, ('math',inputs[0][1],257))
 if (fixtures/'sx-tablet.json').exists():
     inputs.extend([('sx', '数学/数心/数心第四册必刷题.pdf', n) for n in (5,6)])
 
@@ -37,7 +39,7 @@ with sync_playwright() as pw:
             const file={path,extension:"pdf"}, opts={path,page:n,width:1200,format:'png'};
             const bytes=Uint8Array.from(atob(png),c=>c.charCodeAt(0));
             window.nativeResult={...info,bytes};
-            const plugin={app:{vault:{adapter:{exists:async()=>false},getAbstractFileByPath:()=>file}},loadDoc:async()=>doc};
+            const plugin={app:{vault:{adapter:{exists:async()=>false,stat:async()=>null},getAbstractFileByPath:()=>file}},loadDoc:async()=>doc};
             const review=window.module.exports.renderReviewPage;
             const closed=await review(plugin,opts);
             const canvas=document.createElement("canvas");

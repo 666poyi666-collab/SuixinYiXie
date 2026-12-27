@@ -23,6 +23,23 @@ function patch() {
       "  };\n  if(ink.sxxyOutline)paintOutline(sink,ink.sxxyOutline);else emitStroke(sink,ink.xs,ink.ys,ink.rs);");
   return 'import {matches,sxxy,paintOutline} from '+JSON.stringify(path.join(__dirname,"sxxy-fountain.mjs"))+';\n'+body;
 }
+function pluginSource(file, enhanced) {
+  if(!enhanced) return fs.readFileSync(file);
+  if(file===path.join(bundle,"src/ink-engine.js")) return patch();
+  if(file===path.join(bundle,"src/main.cjs")) {
+    // AI Bridge 0.2+ owns the snapshot. Preserve the old wrapper only for
+    // pre-0.2 bridges, and keep the tablet-note hint in both cases.
+    const body=replace(read(file),"  async readDraft(path) {",
+      "  parseReviewDraft(text) { return parseInkDraft(text, 4); }\n\n  async readDraft(path) {");
+    return replace(body,"    bridge.renderPage = renderPage;",
+      '    if (typeof bridge.renderReviewedPage !== "function") bridge.renderPage = renderPage;');
+  }
+  if(file===path.join(bundle,"src/pdf-review.js")) {
+    return replace(read(file),"const marks = await readAiMarks(plugin.app.vault.adapter, aiMarkPath(file.path, page)).catch(() => []);",
+      "const marks = await readAiMarks(plugin.app.vault.adapter, aiMarkPath(file.path, page));");
+  }
+  return fs.readFileSync(file);
+}
 function build(entry,target,enhanced) {
   const plugins=[{name:"local-source",setup(b){
     b.onResolve({filter:/.*/},({path:id,importer})=>{
@@ -36,12 +53,13 @@ function build(entry,target,enhanced) {
       throw Error("missing "+src);
     });
     b.onLoad({filter:/.*/,namespace:"local"},({path:file})=>({
-      contents:enhanced&&file===path.join(bundle,"src/ink-engine.js")?patch():fs.readFileSync(file),
+      contents:pluginSource(file,enhanced),
       loader:file.endsWith(".ts")?"ts":file.endsWith(".json")?"json":"js"
     }));
   }}];
   return esbuild.build({entryPoints:[path.join(bundle,"src",entry)],outfile:target,plugins,bundle:true,
-    platform:"browser",format:"cjs",target:"chrome104",nodePaths:[lib],external:["obsidian","node:*"]});
+    platform:"browser",format:"cjs",target:"chrome104",nodePaths:[lib],external:["obsidian","node:*"],
+    minify:entry==="main.cjs",legalComments:"eof"});
 }
 (async()=>{
   const samples=JSON.parse(read(path.join(dir,"input.json")));
@@ -81,6 +99,9 @@ function build(entry,target,enhanced) {
   console.log({strokes:samples.length,values,max});
   await build("main.cjs",path.join(dir,"plugin/main.js"),true);
   await build("pdf-review.js",path.join(dir,"review.cjs"),true);
-  for(const name of ["manifest.json","review_render.py","HANDNOTE-LICENSE","PDF-LIB-LICENSE.md"])
+  const manifest=JSON.parse(read(path.join(bundle,"manifest.json")));
+  assert.equal(manifest.version,"0.5.30","Recheck the PDF Ink base version before adapting it");
+  fs.writeFileSync(path.join(dir,"plugin/manifest.json"),JSON.stringify({...manifest,version:"0.5.31"},null,2)+"\n");
+  for(const name of ["review_render.py","HANDNOTE-LICENSE","PDF-LIB-LICENSE.md"])
     fs.copyFileSync(path.join(bundle,name),path.join(dir,"plugin",name));
 })().catch(e=>{console.error(e);process.exitCode=1;});
