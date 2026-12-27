@@ -8,7 +8,22 @@ android {
         applicationId 'local.poyi.handnote'
         minSdk 26
         targetSdk 36
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 2
+        versionName '0.2.0'
     }
+}
+
+dependencies {
+    implementation('com.google.code.gson:gson:2.11.0') { transitive = false }
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+}
+
+// Some Windows JVMs cannot resolve Chinese paths from Gradle worker argument files.
+if (project.hasProperty('handnoteAsciiBuild')) {
+    layout.buildDirectory.set(file(System.getProperty('java.io.tmpdir') + '/handnote-test-build'))
+}
+tasks.withType(Test).configureEach {
+    inputs.property('fixtures', System.getenv('HANDNOTE_TEST_DIR') ?: '')
+    if (System.getenv('HANDNOTE_TEST_DIR')) outputs.upToDateWhen { false }
 }
