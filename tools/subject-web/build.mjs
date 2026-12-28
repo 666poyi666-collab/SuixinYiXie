@@ -98,10 +98,11 @@ try {
   }
   transform(sources)
   for (const [name, content] of Object.entries(sources)) write(staging, name, content)
-  for (const name of ['host.js','zh.jsx','en.js','bio.jsx','chem.jsx','math.jsx','selectors.jsx','mistakes.js'])
+  for (const name of ['host.js','portal.js','physics.jsx','zh.jsx','en.js','bio.jsx','chem.jsx','math.jsx','selectors.jsx','mistakes.js'])
     write(staging, name, local(name))
   const jump = ['src/chem/jump.css', 'src/chem/math-panel.css']
   const styles = {
+    physics: [],
     zh: ['styles.css','src/ui/subjects.css'],
     en: ['yigou-words/styles.css'],
     math: ['ybt-mistakes/styles.css', ...jump],
@@ -123,10 +124,11 @@ try {
     if (/\b(?:eval|fetch|require|importScripts|Function)\s*\(|XMLHttpRequest|WebSocket|indexedDB|localStorage|sessionStorage|speechSynthesis|navigator\.clipboard|https?:\/\/(?!www\.w3\.org\/)/.test(code)
         || /window\.confirm\b|getAbstractFileByPath|\.adapter\b/.test(code))
       throw Error('构建中含未授权能力，请检查 ' + id)
-    const style = sheets.map(file => css[file]).join('\n') + '\n' + local('tablet.css')
+    const style = sheets.map(file => css[file]).join('\n') + '\n' + local('tablet.css') + '\n' + local('portal.css')
     if (/@import|url\s*\(\s*(?!#)/i.test(style)) throw Error('拒绝外部样式资源')
     write(out,'app.css',style)
     let html = local('index.html').replace('<body>', '<body class="sw-' + id + '">')
+    if (id === 'bio') html=html.replace("img-src 'none'","img-src data:")
     if (id === 'math') {
       // Reuse the existing prepareOfflineMath output. No second copy or network fallback.
       html = html.replace("img-src 'none'", "font-src 'self'; img-src 'none'")

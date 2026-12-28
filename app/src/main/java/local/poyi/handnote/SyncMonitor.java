@@ -19,6 +19,15 @@ final class SyncMonitor {
     private long generation;
     private int rounds;
     long lastCheck;
+    DeviceSnapshot devices;
+    private long nextDevices;
+    private DeviceSnapshot readDevices(){
+        try{
+            Uri folder=files.folder("随心一写","设备状态");
+            if(folder==null)return null;
+            return DeviceSnapshot.parse(files.read(files.child(folder,"电脑.json",false),16384));
+        }catch(Exception ignored){return null;}
+    }
     ReceiptBook book=new ReceiptBook();
     LinkCheck link;
     String issue="";
@@ -61,6 +70,8 @@ final class SyncMonitor {
         if(stamp==null&&manual==null&&(closed||busy)){wantPoll=!closed;return;}
         wantPoll=false;busy=true;
         long serial=++generation;
+        boolean read=details||rounds==0||SystemClock.elapsedRealtime()>=nextDevices;
+        DeviceSnapshot previous=devices;
         wire.execute(()->{
             ReceiptBook next=new ReceiptBook();
             LinkCheck check=LinkCheck.restore(prefs.getString("check",null));
@@ -105,27 +116,30 @@ final class SyncMonitor {
             } catch(Exception failure){
                 problem="暂时无法核对电脑回执，请检查目录权限和同步应用。";
             }
+            DeviceSnapshot snapshot=read?readDevices():previous;
             ReceiptBook result=next;String message=problem;boolean ok=found,noFolder=missing;
             boolean waiting=prefs.getBoolean("unsent",false),sent=!prefs.getBoolean("publishCheck",false);
             LinkCheck state=check;
             ui.post(()->{
                 if(closed||serial!=generation)return;
                 lastCheck=System.currentTimeMillis();book=result;link=state;
+                devices=snapshot;
+                if(read)nextDevices=SystemClock.elapsedRealtime()+30000;
                 checkPublished=sent;waitingToWrite=waiting;
                 issue=message;available=ok;missingFolder=noFolder;busy=false;
                 render.run();
                 if(!foreground)return;
                 if(wantPoll)ui.postDelayed(poll,80);
                 else if(link!=null&&link.waiting(lastCheck))ui.postDelayed(poll,2200);
-                else if(!book.records.isEmpty()||waitingToWrite||!issue.isEmpty()){
+                else if(details||!book.records.isEmpty()||waitingToWrite||!issue.isEmpty()){
                     // Late Syncthing deliveries used to be missed after the first 12 attempts.
                     boolean waitingForPc=book.pending()>0||waitingToWrite||!issue.isEmpty();
                     if(waitingForPc||rounds<3||details){
                         long delay=rounds<3?2200:details?6500:rounds<10?12000:45000;
                         rounds=Math.min(12,rounds+1);
                         ui.postDelayed(poll,delay);
-                    }
-                }
+                    }else ui.postDelayed(poll,30000);
+                }else ui.postDelayed(poll,30000);
             });
         });
     }

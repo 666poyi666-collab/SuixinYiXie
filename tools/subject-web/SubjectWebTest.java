@@ -20,7 +20,7 @@ public final class SubjectWebTest {
     }
 
     private static void policy() {
-        for (String s : SUBJECTS) check((code(s) == null) == "物理".equals(s));
+        for (String s : SUBJECTS) check(code(s) != null);
         check(code(null) == null && code("未知") == null);
         check(book("数学", M));
         check(book("英语", "英语/背单词/阅读练习/A.pdf"));

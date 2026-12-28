@@ -13,7 +13,7 @@ const browser=await chromium.launch({executablePath:process.env.SUBJECT_CHROMIUM
 const base='https://subject.invalid/'
 const context=await browser.newContext({offline:true,serviceWorkers:'block',viewport:{width:800,height:1050}})
 const errors=[], navigations=[]
-async function load(id, data=fixtures[id]) {
+async function load(id, data=fixtures[id], hosted=false) {
   const page=await context.newPage()
   page.setDefaultTimeout(4500)
   page.on('dialog',async d=>{errors.push('Unexpected dialog '+d.type());await d.dismiss()})
@@ -42,13 +42,30 @@ async function load(id, data=fixtures[id]) {
     if(file==='index.html') {
       assert.equal(body.split('<!--SUBJECT_DATA-->').length,2)
       assert.ok(body.includes("connect-src 'none'"))
-      body=body.replace('<!--SUBJECT_DATA-->',()=>islands)
+      body=body.replace('<!--SUBJECT_DATA-->',()=>(hosted?'<span id="sx-host" hidden></span>':'')+islands)
     }
     return route.fulfill({body,contentType:type+'; charset=utf-8'})
   })
   await page.goto(base+'index.html')
   // This is also the native first-paint check. It must hold by onPageFinished.
   assert.ok(await page.evaluate(()=>!!document.querySelector('#root .sw-view > *, #root [role=alert]')),id+' blank')
+  if(hosted)await page.evaluate(()=>{
+    const pair=new MessageChannel()
+    window.calls=[]
+    let handle=0
+    const cards=new Map()
+    pair.port1.onmessage=event=>{
+      const req=JSON.parse(event.data)
+      window.calls.push(req)
+      const data=req.op==='open'?{handle:++handle,key:req.key,hand:req.key.startsWith('math/'),title:'样本',actions:[{id:'rate:3',label:'示例评分',rating:true}]}:
+        req.op==='list'?{total:1,items:[{key:'sample/1',name:'示例题目',kind:'题目'}]}:
+        {saved:true,status:'测试',message:'已在本机保存'}
+      if(req.op==='open')cards.set(handle,req.key)
+      if(req.op==='submit')req.key=cards.get(req.handle)
+      pair.port1.postMessage(JSON.stringify({id:req.id,data}))
+    }
+    window.postMessage('sxxy:1',location.origin,[pair.port2])
+  })
   return page
 }
 const settle=page=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
@@ -187,7 +204,7 @@ const flows={
     await click(p,'button:has-text("必背与用法")')
     await click(p,'.cx-tabs button:has-text("遮背")')
     await click(p,'[data-reveal="all"]')
-    await shown(p,'已全部揭开')
+    await shown(p,'按 1–4 评价')
     await click(p,'.cx-tabs button:has-text("做题")')
     const draft=p.locator('.cx-answerbook textarea')
     await draft.fill('本次临时作答')
@@ -202,6 +219,76 @@ const flows={
   }
 }
 
+async function hostedFlows(){
+  async function submissions(p,count){
+    await p.waitForFunction(n=>window.calls.filter(r=>r.op==='submit').length>=n,count).catch(async e=>{
+      console.error(errors,await p.evaluate(()=>[window.calls,document.body.innerText.slice(-180)]));throw e
+    })
+    return p.evaluate(()=>window.calls.filter(r=>r.op==='submit').map(r=>[r.key,r.action,r.text]))
+  }
+  const zh=await load('zh',fixtures.zh,true)
+  await click(zh,button(zh,'单篇背诵 测试篇目1'))
+  await click(zh,'button:has-text("显示原文")')
+  await click(zh,'.wb-rate-btn')
+  assert.deepEqual((await submissions(zh,1))[0].slice(0,2),['zh/s1','rate:1'])
+  assert.equal(await zh.locator('[role=alert]').count(),0)
+  await clean(zh)
+  const chem=await load('chem',fixtures.chem,true)
+  await click(chem,'.ch-start')
+  await click(chem,'.ch-task .ch-check')
+  assert.equal((await submissions(chem,1))[0][1],'retell:1')
+  await click(chem,'button:has-text("必背与用法")')
+  await click(chem,'.cx-star')
+  assert.equal((await submissions(chem,2))[1][1],'mark:1')
+  await click(chem,'.cx-tabs button:has-text("遮背")')
+  await click(chem,'[data-reveal="all"]')
+  await click(chem,'.cx-rates button')
+  assert.equal((await submissions(chem,3))[2][1],'rate:1')
+  await click(chem,'.cx-tabs button:has-text("做题")')
+  await click(chem,'button:has-text("核对思路")')
+  await click(chem,button(chem,'待订正'))
+  assert.equal((await submissions(chem,4))[3][1],'result:2')
+  await clean(chem)
+  const en=await load('en',fixtures.en,true)
+  for(const action of ['read-cards','read-show','read-score','read-paper'])
+    await click(en,'[data-action="'+action+'"]')
+  await en.locator('input[data-answer]').fill('BA')
+  await click(en,'[data-action="read-sendPaper"]')
+  assert.deepEqual(await submissions(en,2),[['reading/demo/1/0','rate:1',''],['paper/demo/1/A','paper','BA']])
+  await click(en,'[data-view="today"]')
+  for(const action of ['start-bucket','start-recall','reveal','rate'])
+    await click(en,'[data-action="'+action+'"]')
+  assert.equal((await submissions(en,3))[2][0],'word/sample')
+  await clean(en)
+  const wk=await load('en',{...fixtures.en,pending:[{key:'weekly/1/0',action:'rate:3',day:'2026-12-28',at:'2026-12-28T01:00:00Z'}],weekly:{lessons:[{no:1,docs:[],items:[
+    {word:'sample',type:0,source:'',sense:'示例',ex:'A sample.',zh:'示例',legacy:[]}
+  ]}]}},true)
+  await shown(wk,'词族学习')
+  await clean(wk)
+  const math=await load('math',fixtures.math,true)
+  await tab(math,'错题本')
+  await click(math,'.ybt-row-lib')
+  await click(math,button(math,'手写重做与订正'))
+  const canvas=math.locator('.sp-paper')
+  await canvas.scrollIntoViewIfNeeded()
+  const at=await canvas.boundingBox()
+  await math.mouse.move(at.x+35,at.y+35)
+  await math.mouse.down()
+  await math.mouse.move(at.x+80,at.y+63,{steps:5})
+  await math.mouse.up()
+  await math.waitForFunction(()=>window.calls.some(q=>q.op==='draft'&&q.ink[0]?.p.length>2))
+  await click(math,button(math,'示例评分'))
+  assert.equal((await submissions(math,1))[0][0],'math/'+fixtures.math.cards[0][0])
+  await clean(math)
+  for(const code of ['bio','physics']){
+    const p=await load(code,fixtures[code]||{},true)
+    if(code==='bio')await tab(p,'复习')
+    await click(p,button(p,'示例评分'))
+    await submissions(p,1)
+    await clean(p)
+  }
+  console.log('Six HTML plugins: interactive message-port submissions OK')
+}
 async function compatibility() {
   // tools/study_sample.py 0.7. Only the two static maps and their scanned books
   // are supplied. Neither the desktop workspace nor any learning state is required.
@@ -339,6 +426,7 @@ try {
       throw e
     }
   }
+  await hostedFlows()
   await compatibility()
   await degraded()
   assert.equal(navigations.length,14)

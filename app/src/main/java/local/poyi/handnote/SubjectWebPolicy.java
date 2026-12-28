@@ -19,6 +19,7 @@ final class SubjectWebPolicy {
         if ("英语".equals(subject)) return "en";
         if ("化学".equals(subject)) return "chem";
         if ("生物".equals(subject)) return "bio";
+        if ("物理".equals(subject)) return "physics";
         return null;
     }
 

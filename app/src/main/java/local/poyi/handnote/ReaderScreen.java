@@ -205,7 +205,7 @@ final class ReaderScreen {
         if(ink.writing())return;
         Ui.Menu menu=u.new Menu();
         if(title.getVisibility()!=View.VISIBLE&&book!=null)menu.item(ic_page,book.title,this::showTitle);
-        if(!subjects.isShown())menu.item(ic_subject,"学科中心",actions::subjects);
+        if(!subjects.isShown())menu.item(ic_subject,"本页插件",actions::subjects);
         if(!cloud.isShown())menu.item(ic_cloud,"同步中心",actions::sync);
         if(!panelToggle.isShown()&&!field.focus)
             menu.item(ic_panel,expanded?"收起缩略图":"展开缩略图",this::togglePanel);

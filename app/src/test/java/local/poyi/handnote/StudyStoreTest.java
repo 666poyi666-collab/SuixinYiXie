@@ -73,6 +73,72 @@ public class StudyStoreTest {
     StudyCard math()throws IOException { return card("数学","错题",""); }
     @Before public void setup(){ io.data.put(PATH,NOTE); load(); }
 
+    @Test public void webActionsAreScopedAndCannotReplay()throws Exception{
+        StudyPortal math=new StudyPortal("数学",c,store);
+        StudyPortal en=new StudyPortal("英语",c,store);
+        org.json.JSONObject open=new org.json.JSONObject().put("op","open").put("key","math/"+PATH);
+        assertThrows(IOException.class,()->en.handle(open));
+        int handle=math.handle(open).getInt("handle");
+        org.json.JSONObject send=new org.json.JSONObject().put("op","submit").put("handle",handle);
+        assertThrows(IOException.class,()->math.handle(send.put("action","segment:ok")));
+        assertTrue(math.handle(send.put("action","rate:3")).getBoolean("saved"));
+        assertThrows(IOException.class,()->math.handle(send));
+        assertEquals(1,io.writes);
+        assertEquals("[]",store.pendingActions("英语"));
+        assertTrue(store.pendingActions("数学").contains("rate:3"));
+        assertEquals(NOTE,io.data.get(PATH));
+    }
+    @Test public void weeklyLessonParsesJsonOnlyAndRetainsSourceVersion()throws Exception{
+        io.data.put(WORDS,"{\"cards\":[],\"words\":{}}");
+        io.data.put(PROGRESS,"{\"progress\":{},\"logs\":[]}");
+        io.data.put(WEEKLY,"dummy();\nconst YGWeekly = {\"lessons\":[{\"no\":1,\"items\":[{\"word\":\"sample\",\"type\":0}]}]};\n");
+        load();
+        StudyPortal portal=new StudyPortal("英语",c,store);
+        int h=portal.handle(new org.json.JSONObject().put("op","open").put("key","weekly/1/0")).getInt("handle");
+        portal.handle(new org.json.JSONObject().put("op","submit").put("handle",h).put("action","rate:2"));
+        JsonObject e=parse(io.data.get(StudyJournal.OUT+"/"+io.digest()+".json")).getAsJsonObject();
+        assertEquals(hash(io.data.get(WEEKLY)),str(e,"version"));
+        assertEquals("sample",str(e,"title"));
+        assertEquals(1,num(obj(e,"params"),"day"));
+        assertTrue(store.pendingActions("英语").contains("weekly/1/0"));
+    }
+    @Test public void watchSourcesAndReceiptsButNotCachesOrDeviceReports(){
+        assertTrue(StudyJournal.watches(StudyJournal.OUT+"/sample.json"));
+        assertTrue(StudyJournal.watches(StudyJournal.ACK+"/sample.received.json"));
+        assertTrue(StudyJournal.watches(NOTE_LOG));
+        assertTrue(StudyJournal.watches(INITIAL));
+        assertTrue(StudyJournal.watches(WEEKLY));
+        assertFalse(StudyJournal.watches(".obsidian/plugins/other/main.js"));
+        assertTrue(StudyJournal.watches(StudyAtlasSource.COURSE));
+        assertFalse(StudyJournal.watches("随心一写/设备/heartbeat.json"));
+        assertFalse(StudyJournal.watches("随心一写/学习收件/已收/report.md"));
+        assertFalse(StudyJournal.watchDirectory(".obsidian"));
+        assertTrue(StudyJournal.watchDirectory("数学/笔记/.data"));
+    }
+    @Test public void secondTabletSeesSubmissionWithoutReopeningVaultAndCannotDoubleRate() throws Exception {
+        StudyStore first=store;
+        StudyCard original=math();
+        load();
+        StudyCard opened=math();
+        String before=store.fingerprint();
+        first.save(original,action(original,"rate:3"),"",1200);
+        assertEquals(0,store.stats().total);
+        store.refreshStats();
+        assertNotEquals(before,store.fingerprint());
+        assertTrue(store.changedSince(opened));
+        assertEquals(1,store.stats().pending);
+        assertThrows(IOException.class,()->store.save(opened,action(opened,"rate:1"),"",800));
+        assertEquals(1,io.writes);
+        String one=store.fingerprint();
+        io.receipt("received",io.digest(),io.digest());
+        store.refreshStats();
+        assertNotEquals(one,store.fingerprint());
+        assertEquals(1,store.stats().received);
+        assertEquals(0,store.stats().applied);
+        assertEquals(1,io.writes);
+        assertFalse(store.changedSince(math()));
+    }
+
     @Test public void draftIsPrivateAndGradeCreatesEvidenceExactlyOnce() throws Exception {
         StudyCard a=math(), stale=math();
         assertTrue(a.canWrite); assertEquals("问",a.prompt); assertTrue(a.answer.contains("答案甲"));

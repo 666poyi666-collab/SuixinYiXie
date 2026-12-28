@@ -1,9 +1,9 @@
 {
   "name": "study-inbox",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "private": true,
   "scripts": {
-    "test": "node --test receiver.test.cjs auto-receive.test.cjs",
+    "test": "node --test receiver.test.cjs auto-receive.test.cjs devices.test.cjs",
     "build": "node build.cjs"
   },
   "dependencies": { "ts-fsrs": "5.4.1" },

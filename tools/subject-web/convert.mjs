@@ -28,36 +28,34 @@ export function transform(s) {
     '  try { this.rules = parseRules(JSON.stringify(rules), library.chinese.items) }',
     '  catch { this.rulesError = "语文安排不可用，仅显示本地排期。" }',
     '}',
-    // Only presentation preferences (book, theme, annotations) may change in memory.
+    // Presentation preferences are ephemeral. Ratings use the scoped bridge below.
     'mutate(change) { const settings = {...this.state.settings}; change({settings});',
     '  this.state = {...this.state, settings}; this.emit() }',
     '}'))
-  ui('zh-recite', t => t([1,58],[60,71],[74,83],[85,91],[137,157],[159,162],[165,165],
-    [173,188],[190,201])
+  edit('src/logic/chinese.ts', t=>t([1]).replace('crypto.randomUUID()', "String(state.chinese.events.length)"))
+  const bridge = "import {enabled,mark as submitAction} from '../../portal.js'"
+  ui('zh-recite', t => t(bridge,[1,58],[60,71],[74,83],[85,91],
+    [121,124],'await submitAction("zh/"+item.id,"rate:"+rating);',
+    'const saved=submitChineseRating(state,item,rating,at,durationMs);',
+    [127,157],[159,162],[165,165],[173,201])
+    .replace('disabled={saving} onClick={() => void rate','disabled={saving||!currentSched} onClick={() => void rate')
     .replace('onToggleMark={readOnly ? undefined : toggleMark} interactive={!readOnly}', 'interactive={false}')
     .replace('window.speechSynthesis?.cancel();','')
-    .replace('{readOnly && <div class="zh-backtrack">','{articleShown && <div class="zh-backtrack">')
-    .replaceAll('朗读与标注','原文辅助')
-    .replace('本轮完成','本轮浏览结束').replace('只来自你的真实选择','未记录学习结果')
-    .replace('各篇已按你的评价更新，下次复习时间见下方。','本轮只读，未评分或更新复习日期。')
-    .replace('本轮已完成','本轮看完').replace('completedCount} /','allUnique.length} /')
-    .replaceAll('朗读与工具','原文辅助')
-    .replace('const completedCount = allUnique.filter((id) => completed.has(id)).length;', 'const completedCount = Math.min(index+1,allUnique.length);')
-    .replace('<span>本轮完成</span>','<span>当前篇</span>')
-    .replace('<span>还在本轮</span>','<span>后续篇目</span>')
-    .replace('本轮顺序已固定，新的安排从下一轮生效。','本轮只读，不更新复习日期。')
-    .replace('readOnly ? index+1 : completedCount','index+1'))
-  ui('zh-passage', t => t([1,26],[37,59],
-    '<button class="wb-secondary-btn" onClick={()=>move(idx)}>这段再练</button>',
-    '<button class="wb-primary-btn" onClick={()=>idx+1===parts.length?finish():move(idx+1)}>下一段</button>',
-    [62,63],[65,66]))
+    .replace('{articleShown && !readOnly && <section', '{enabled && articleShown && !readOnly && <section')
+    .replace('{readOnly && <div class="zh-backtrack">','{(readOnly||!enabled) && articleShown && <div class="zh-backtrack">')
+    .replaceAll('朗读与标注','原文辅助').replaceAll('朗读与工具','原文辅助')
+    .replace(" : '各篇已按你的评价更新，下次复习时间见下方。'"," : enabled?'评价已保存在本机，复习日期为预计时间。':'未记录学习结果'"))
+  ui('zh-passage', t => t(bridge,host,[1,26],'async function mark(ok:boolean){',[28,29],
+    'try { await submitAction("segment/"+item.id+"/"+current.key,ok?"segment:ok":"segment:again") } catch(e){notify(e.message);return}',
+    'const state=store.state;', [31,32],[34,66]).replace('crypto.randomUUID()','String(Date.now())')
+    .replace('checking && shown && !masked','enabled && checking && shown && !masked'))
   ui('zh-today', t => t([1]).replace('安排新篇','查看排期')
     .replace('仅今天 · {scopeLabel}','仅本次浏览 · {scopeLabel}'))
   ui('zh-home', t => t([1,57],[64,76],[81,86],[88])
     .replace(/<button type="button" class=\{.wb-check .*?<\/button>/,'')
     .replace(/<button class="wb-icon-btn is-small" disabled=\{activeVolume===ALL\}.*?<\/button>/,'')
     .replace('切换分册可编辑','切换分册可查看')
-    .replace('勾选未学篇目，安排到${dayLabel}。已学篇目可直接预览。','可预览本册篇目。排期请在原生学科中心处理。')
+    .replace('勾选未学篇目，安排到${dayLabel}。已学篇目可直接预览。','可预览本册篇目。排期请在对应科目的练习页处理。')
     .replace('勾选新篇，或使用「补至」自动挑选。','当天没有已安排的新篇。'))
   // PDF cards. No desktop PDF viewer, custom protocols, synthetic clicks or crop overlays.
   chem('math-panel.tsx', t => t([2,2],[4,4],"import {read as input, memory} from '../../host.js'","const raw = input('math')",[6])
@@ -107,8 +105,7 @@ export function transform(s) {
     .replace('dests.map(', 'dests.filter(([id])=>entry(id).round.id===id).map(')
     .replace("['专题安排','湖南卷分问','限时整卷']", "['专题安排','整卷记录']")
     .replace('index===1?<SplitPaper {...props}/>:', ''))
-  chem('boards.tsx', t => t([1,193],'</div>',[195,203],'<div><b>复述讲义</b>{told&&<span>已复述</span>}</div>',
-    [205,295],[297])
+  chem('boards.tsx', t => t([1])
     .replace('course.pages[t.src.file].name', "(course.pages?.[t.src.file]?.name || '原书')")
     .replace('听课、复述、背诵评价与练习结果会记在这里。','暂无已同步的学习记录。')
     .replace('湖南卷分问与限时整卷','整卷记录'))
@@ -120,34 +117,44 @@ export function transform(s) {
     "return required.map(([label,piece])=>{", [91,104],
     "if(!qs.length&&['x0-2','x1-4','x1-5'].includes(r.id))return '本地缺少部分配套题，仅显示已有练习。';",[105]))
   chem('path.ts', t => t([1]).replace("??['x0-1','x0-2'].includes(r.id)", "??false"))
-  // Keep the original reveal, retry, draft and solution flows. Exclude the
-  // desktop-only embedded exercises, answer keys, self-grading and log mutations.
-  chem('view.tsx', t => t("import {memory as preferences} from '../../host.js'",[1,90],[96,109],
-    [113,123],[125,134],[144,145],[148,148],[159,159],[161,169],[172,181],
-    [187,196],[199,200],[202,204],[210,210],[212,214],[218,218],[220,220],[225,225],
-    [229,360],
-    ' const save:Save=async()=>{tell("只读查看，请在原生学科中心记录。");return false};',
-    [374,449],[454]).replaceAll('localStorage','preferences')
-    .replace('核对后评价本轮','已全部揭开')
-    .replace('按 1–4 评价后安排复习。','只读自测，不会修改排期。')
-    .replace('!memory.finished&&!early?', '')
+  // Retain original practice actions, but never run desktop vault or inline answer code.
+  chem('view.tsx', t => t("import {memory as preferences} from '../../host.js'",bridge,[1,134],
+    [144,145],[148,148],'const inconsistent=false;', [151,152],
+    'if(await save({kind:"problem",id:q.id,result})){',[155,159],[161,181],
+    [187,196],[199,204],[210,210],[212,214],[218,218],[220,221],[223,228],
+    [229,360],[361,363],'try{await logChemistry(app,event);',[369,370],
+    '}catch(error){tell(error.message||"请核对化学记录后重试。");return false}',[372,448],[450])
+    .replaceAll('localStorage','preferences')
+    .replace('const busy=saving||!shared.loaded','const busy=!enabled||saving||!shared.loaded')
     .replace('</div>:mine?', '{mine?')
     .replace('inline?.hint||q.skill', 'q.skill')
     .replace('course.pages[q.src.file]', 'course.pages?.[q.src.file]')
     .replace('round.branches[0].cue', 'round.branches[0]?.cue')
     .replace('</div>:<><h3>核对思路</h3>{inline?<p>{inline.answer}</p>:mine?', '<h3>核对思路</h3>{mine?')
     .replace('本题未单列答案页。</p>}</>}</>}', '本题未单列答案页。</p>}</>}')
-    .replace(' retention={store.state.settings.desiredRetention}', '')
+    .replace(' retention={store.state.settings.desiredRetention}', ' retention={0.9}')
     .replace('fly(false);choose(n)', 'fly(false)')
     .replace(/ <button class="cx-link" onClick=\{\(\)=>void reloadChemistry[^\n]*?<\/button>/,'')
     .replace("||'x0-2'", "||rounds.find(r=>r.id==='x0-2')?.id||rounds[0].id"))
-  // Reuse the plugin's parser for the read-only log, with no journal, write or reload path.
   s['src/chem/records.ts'] = [
-    host, "import {combine,parseLog} from './model.ts'",
+    host, bridge, "import {combine,parseLog,resultNames,track,selfGrade,blanks} from './model.ts'",
+    "import {entry} from './course.ts'",
     "let log=combine([]), issue='';",
-    "try {const text = read('log',null); if(text===null)issue='未同步学习记录，仅浏览课程。'; else log=parseLog(text)}",
+    "try {const text = read('log',null); if(text!==null)log=parseLog(text)}",
     "catch {issue='学习记录读取失败，仅浏览课程。'}",
-    "const snapshot={log,issue,loaded:true};",
+    "function append(event,at){ const row={...event,at,key:'pending-'+log.list.length};log.list.push(row);log.last.set(track(row),row) }",
+    "for(const row of read('pending',[])){",
+    "const [type,...path]=row.key.split('/'),id=path.join('/'),[kind,n]=row.action.split(':');",
+    "if(type==='problem'&&kind==='result')append({kind:'problem',id,result:resultNames[Number(n)]},row.at);",
+    "if(type!=='chem')continue;",
+    "if(kind==='rate'){try{const r=entry(id).round;append(selfGrade(log,r,Number(n),new Date(row.at),0.9,blanks(r).length,[]),row.at)}catch{} }",
+    "else if(['listen','retell','mark'].includes(kind))append({id,kind,[{listen:'heard',retell:'done',mark:'star'}[kind]]:n==='1'},row.at);",
+    "}",
+    "export async function logChemistry(app,event){",
+    "const {kind,id}=event;",
+    "const value=kind==='problem'?'result:'+resultNames.indexOf(event.result):kind==='recall'?'rate:'+event.rating:kind+':'+Number(event[{listen:'heard',mark:'star',retell:'done'}[kind]]);",
+    "await submitAction((kind==='problem'?'problem/':'chem/')+id,value);append(event,new Date().toISOString())}",
+    "const snapshot={log,issue,loaded:!issue};",
     "export const registry=()=>snapshot, subscribeChemistry=()=>()=>{}, reloadChemistry=async()=>{}"
   ].join('\n')
   chem('library.tsx', t => t([1,3],host,
@@ -195,31 +202,56 @@ export function transform(s) {
     .replaceAll('.filename,','?.filename,')
     .replace('生物复习站','生物复习站 · 课程安排'))
 
-  // The installed words file concatenates YGEngine, YGReading, YGUI, then the
-  // Obsidian entry. Keep the first three. Replace persistence, audio and grading.
-  edit('yigou-words/main.js', t => t("import {safeMarkup} from '../host.js'",
-    [4,1003],[1008,1156],'persist() {}',[1160,1228],
-    'if(!["show","skip","reset"].includes(op)) return;', [1236,1236],
-    'else {',[1247,1255],[1263,1269],[1270,1507],
-    'save() {return Promise.resolve()}', [1521,1523],[1525,1555],[1590,1832],[1834,2478],[2522,2682],[2687,2696],
-    '<span class="yg-result-chip">已浏览</span>',[2699,2789],
-    '<button type="button" class="yg-btn yg-btn-primary" data-action="rate" data-level="1">继续浏览</button>',
-    '<p class="yg-rate-note">只读练习，不评分、不改排期。</p>' + String.fromCharCode(96) + ';',
-    [2796,2896],'saveSession() {}',[2904,3053],
-    'rate(){const session=this.session; if(!session?.cardState)return;',
-    'const state=session.cardState, current=state.words[state.active]; if(!current?.shown)return;',
+  // Pin the original UI and memory engine. The lesson list is parsed as data from
+  // the synced install. Never package it or run the Obsidian entry in a WebView.
+  edit('yigou-words/main.js', t => t(
+    "import {safeMarkup,read,notify} from '../host.js'",
+    "import {mark,enabled} from '../portal.js'",
+    "const YGWeekly=read('weekly',null)",
+    [4,1012],[1020,1112],
+    [1114,1266],'persist() {}',[1270,1338],
+    'if (op==="sendPaper"){const answer=this.log.answers[value]||"";try{await mark("paper/"+this.pack.edition+"/"+this.day+"/"+value,"paper",answer)}catch(e){notify(e.message)}return;}',
+    'if(!["show","skip","reset","score","level"].includes(op))return;',
+    [1346,1346],'else {',[1361,1371],
+    'try{await mark("reading/"+this.pack.edition+"/"+this.day+"/"+id,op==="score"?"rate:"+value:"level:"+value)}catch(e){notify(e.message);return}',
+    [1374,1410],[1412,1412],
+    '        <div class="ygr-row">${!revealed?btn("show","查看释义",true):enabled?[1,2,3].map(n=>btn("score",["","忘了","模糊","记得"][n],n===3,n)).join(""):""}${q.length>1?btn("skip","下一项"):""}</div>',
+    [1418,1427],
+    '          <input ${enabled?"":"readonly"} data-answer="${h(code)}" aria-label="${h(code)} 答案" autocomplete="off" spellcheck="false" placeholder="${len} 个字母" value="${h(this.log.answers[code]||"")}">${enabled?btn("sendPaper","提交",true,code):""}</div>`).join("")}',
+    [1429,1429],'<details><summary>查看答案草稿</summary><pre data-answer-summary>${h(this.summary())}</pre></details>',
+    [1431,1472],[1476,1648],
+    'try{await saveMemory(this,x,1,"context")}catch(e){notify(e.message);return}',
+    [1650,1651],[1653,1764],'revert(){return false}',[1773,1812],
+    'if(this.saving)return;this.saving=true;try{await saveMemory(this,x,+arg,r.mode)}catch(err){a.notify(err.message,"error");return}finally{this.saving=false}',
+    [1814,1827],
+    'async function saveMemory(studio,item,score,mode){',
+    'const weekly=YGWeekly.lessons.find(l=>l.no===studio.no&&l.items.some(x=>YGMemory.key(x)===YGMemory.key(item)))||YGWeekly.lessons.find(l=>l.items.some(x=>YGMemory.key(x)===YGMemory.key(item)));',
+    'const key=weekly?"weekly/"+weekly.no+"/"+weekly.items.findIndex(x=>YGMemory.key(x)===YGMemory.key(item)):"word/"+item.word;',
+    'await mark(key,"rate:"+score);studio.saveAnswer(item,score,mode);studio.last=null}',
+    [1829,1919],
+    'this.studio=YGWeekly?.lessons?.length?new YGStudio(this,YGWeekly):null;',
+    [1921,1983],'save(){return Promise.resolve()}',[1997,2033],[2068,2383],
+    '        ...(this.studio?[["today","今日"],["families","词族学习"],["library","记忆库"],["dashboard","记录"]]:[["today","词族"],["library","记忆库"],["priority","优先"],["backlog","积压"],["dashboard","记录"]]), ...(this.reading?[["reading","阅读"]]:[]),',
+    [2385,2396],[2398,2976],[3020,3180],[3185,3194],
+    '<span class="yg-result-chip">已浏览</span>',[3197,3287],
+    '          ${enabled?[1,2,3].map(n=>\'<button type="button" class="yg-btn yg-btn-primary" data-action="rate" data-level="\'+n+\'">\'+["","没想起","模糊","答对"][n]+\'</button>\').join(""):\'<button type="button" class="yg-btn yg-btn-primary" data-action="rate" data-level="1">继续浏览</button><p class="yg-rate-note">只读练习，不评分、不改排期。</p>\'}'+String.fromCharCode(96)+';',
+    [3294,3394],'saveSession() {}',[3402,3551],
+    'async rate(level){const session=this.session; if(!session?.cardState||this.pendingGrade)return;',
+    'const state=session.cardState, current=state.words[state.active]; if(!current?.shown||current.settled)return;',
+    'if(enabled){this.pendingGrade=true;try{const response=await mark("word/"+state.active,"rate:"+level);if(response.progress)this.state.progress[state.active]=response.progress}catch(e){notify(e.message);return}finally{this.pendingGrade=false}}',
     'current.checked=current.settled=true; const next=Object.keys(state.words).find(k=>state.words[k].required&&!state.words[k].settled);',
     'if(next){this.activateWord(next,{initial:false});this.render({preserveScroll:true});return}',
     'if(session.index+1>=session.cards.length)return this.pauseToToday();',
-    [3108,3113],[3115,3316],
-    'speak() {}',[3352,3355], 'export {YGUI}')
+    [3606,3611],[3613,3819],
+    'speak() {}',[3906,3909], 'export {YGUI,YGMemory}')
+    .replace('contextAction(cmd,arg){','async contextAction(cmd,arg){')
+    .replace('    action(cmd,arg){','    async action(cmd,arg){')
+    .replace('if(node)node.innerHTML=this.bankItems();','if(node)safeMarkup(node,this.bankItems());')
+    .replace('this.renderSettings()', 'this.renderHome()')
     .replace('const states = {};', 'const states = Object.create(null);')
-    .replace('评价只记录你真实点下的档位。暂停会保留本组、当前词和已揭晓状态。','本组只读练习，退出后不保留浏览位置。')
-    .replace('想出来后只点你真实的档位。','点开核对后继续浏览。')
-    .replace('词族仍按词形分别评价。','可逐个词形浏览。')
-    .replace('<kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 评价','<kbd>1</kbd> 继续浏览')
+    .replace('评价只记录你真实点下的档位。暂停会保留本组、当前词和已揭晓状态。','主动评价才会同步，暂停可保留本轮页面。')
     .replaceAll(/(region|this\.root)\.innerHTML = ([^\n]+);/g,'safeMarkup($1, $2);')
-    .replace('题面在新标签页打开。按题号顺序填字母，不确定的位置可以填 ?。草稿只存在本地。','点题号后可用原生阅读器打开。此处只读查看已同步的草稿。')
+    .replace('题面在新标签页打开。按题号顺序填字母，不确定的位置可以填 ?。草稿只存在本地。','点题号打开原书，填好答案后点提交。')
     .replaceAll('稍后再看','下一项'))
   // Lift the original parser, filtered list, sorting, badges and detail header.
   // The card body is rendered with textContent. No ink, vault, mutation or plugin classes.

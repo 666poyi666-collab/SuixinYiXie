@@ -11,11 +11,26 @@ final class StudyJournal {
     static final String ROOT="随心一写/学习收件", OUT=ROOT+"/提交", ACK=ROOT+"/回执";
     private static final Pattern FILE=Pattern.compile("([0-9a-f]{64})\\.json");
     private static final Pattern RECEIPT=Pattern.compile("([0-9a-f]{64})\\.(received|applied|conflict)\\.json");
+    static boolean watches(String path) {
+        if(path.equals(SubjectCatalog.WEEKLY)||path.equals(SubjectCatalog.WORD_DIR+"study-plan.json")||
+                path.equals(StudyAtlasSource.BASE+"shelf.json")||path.equals(StudyAtlasSource.BASE+"plan.json")||
+                path.equals(SubjectCatalog.NOTE_LOG)||path.equals(SubjectCatalog.INITIAL)||
+                path.equals(StudyAtlasSource.COURSE)||path.equals(StudyAtlasSource.MANUSCRIPT)||
+                path.equals(StudyAtlasSource.QUESTIONS))return true;
+        return (path.startsWith(OUT+"/")||path.startsWith(ACK+"/"))&&path.endsWith(".json");
+    }
+    static boolean watchDirectory(String path){
+        return path.equals("数学/笔记/.data")||path.equals("生物语文/插件源码/atlas");
+    }
     private final StudyIO io;
     private final Map<String,Entry> cache=new HashMap<>();
     private final Map<String,String> verifiedReceipts=new HashMap<>();
     private Map<String,List<Entry>> byCard=new HashMap<>();
     private Set<String> blocked=new HashSet<>();
+    private volatile String fingerprint="";
+    String fingerprint(){return fingerprint;}
+    private volatile Map<String,String> revisions=Collections.emptyMap();
+    String revision(String subject){return revisions.getOrDefault(subject,"");}
     private volatile StudyStats stats=new StudyStats(0,0,0,0,0);
     static final class Entry {
         final String digest, key, parent, intent;
@@ -33,6 +48,7 @@ final class StudyJournal {
     }
     StudyJournal(StudyIO io) { this.io=io; }
     StudyStats stats() { return stats; }
+    Set<String> keys(){return byCard.keySet();}
     List<Entry> history(String key) { return byCard.getOrDefault(key,Collections.emptyList()); }
     boolean blocked(String key) { return blocked.contains(key); }
     String head(String key) {
@@ -102,6 +118,7 @@ final class StudyJournal {
         Map<String,List<Entry>> sorted=new HashMap<>();
         Set<String> conflicts=new HashSet<>();
         int received=0, applied=0, rejected=0;
+        long latest=0;String latestId="",subject="";
         for(Map.Entry<String,List<Entry>> group:all.entrySet()) {
             String key=group.getKey();
             Map<String,List<Entry>> next=new HashMap<>();
@@ -112,6 +129,10 @@ final class StudyJournal {
                 Entry e=next.remove(last).get(0);
                 if(e.state.equals("conflict")) break;
                 chain.add(e); last=e.digest;
+                long time=when(str(e.event,"at"));
+                if(time>latest||time==latest&&e.digest.compareTo(latestId)>0){
+                    latest=time;latestId=e.digest;subject=str(e.event,"subject");
+                }
                 if(e.state.equals("applied")) applied++;
                 if(!e.state.isEmpty()) received++;
             }
@@ -119,7 +140,25 @@ final class StudyJournal {
             if(remainder>0) { conflicts.add(key); rejected+=remainder; }
             sorted.put(key,chain);
         }
+        ArrayList<String> signatures=new ArrayList<>();
+        for(String id:seen)signatures.add(id+"."+cache.get(id).state);
+        Collections.sort(signatures);
+        fingerprint=hash(invalid+"\n"+String.join("\n",signatures));
+        // A transport receipt changes the badge, not the page. New submissions and
+        // import/conflict decisions change the subject view on its next open.
+        Map<String,List<String>> groups=new HashMap<>();
+        for(String id:seen){
+            Entry e=cache.get(id);
+            String state=e.state.equals("received")?"":e.state;
+            groups.computeIfAbsent(str(e.event,"subject"),k->new ArrayList<>()).add(id+"."+state);
+        }
+        Map<String,String> changed=new HashMap<>();
+        for(Map.Entry<String,List<String>> row:groups.entrySet()){
+            Collections.sort(row.getValue());
+            changed.put(row.getKey(),hash(String.join("\n",row.getValue())));
+        }
+        revisions=changed;
         byCard=sorted; blocked=conflicts;
-        return stats=new StudyStats(seen.size(),received,applied,rejected,invalid);
+        return stats=new StudyStats(seen.size(),received,applied,rejected,invalid,latestId,subject,latest);
     }
 }

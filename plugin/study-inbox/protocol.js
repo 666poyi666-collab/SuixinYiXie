@@ -8,7 +8,7 @@ const FILE={
   math:B+'math.local.json', jumps:B+'jumps.local.json', biology:B+'biology.local.json',
   course:B+'course.local.json', chem:D+'化学学习/练习记录.jsonl',
   lib:D+'library.json', state:D+'state.json', atlas:D+'生物学习/导图与复习.json', coach:D+'生物学习/共学索引.json',
-  words:W+'library.json', progress:W+'progress.json', initial:W+'initial-state.json',
+  weekly:'.obsidian/plugins/yigou-words/main.js',words:W+'library.json', progress:W+'progress.json', initial:W+'initial-state.json',
   pack:W+'reading-pack.json', reading:W+'reading-progress.json',
   mathLog:'数学/错题/.data/reviews.jsonl', memory:'数学/笔记/.data/note-reviews.jsonl'
 };
@@ -54,6 +54,7 @@ function validate(raw,id) {
     redo:['生物',[FILE.atlas,FILE.coach],FILE.atlas,result+'|answer'],
     chem:['化学',FILE.course,FILE.chem,scores+'|(?:listen|retell|mark):[01]'],
     problem:['化学',FILE.course,FILE.chem,'result:[0-4]'],
+    weekly:['英语',FILE.weekly,FILE.progress,three],
     word:['英语',FILE.words,[FILE.progress,FILE.initial],three],family:['英语',FILE.words,'',''],
     reading:['英语',FILE.pack,FILE.reading,three+'|level:[012]'],paper:['英语',FILE.pack,FILE.reading,'paper'],
     'math-pdf':['数学',FILE.math,'',result+'|mistake|studied'],

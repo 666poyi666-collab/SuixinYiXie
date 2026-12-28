@@ -27,21 +27,40 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     private StudyStore lessons;
     private boolean checkingLessons;
     private String studyIssue="";
-    private SubjectPanel panel;
-    private final SubjectPanel.State study=new SubjectPanel.State();
+    private final Handler checkHandler=new Handler(Looper.getMainLooper());
+    private final Runnable studyTick=new Runnable(){
+        @Override public void run(){
+            if(!foreground||isDestroyed())return;
+            if(!session.active()||plugins.active()||syncPanel!=null&&syncPanel.visible()||lessons!=null&&lessons.stats().pending>0)
+                checkStudies();
+            checkHandler.postDelayed(this,plugins.active()?6500:12000);
+        }
+    };
+    private final SubjectWeb plugins=new SubjectWeb(this,scanner);
+    private PluginUpdates updates;
+    private long checkedBundles;
+    private void refreshBundles(){
+        if(updates==null||android.os.SystemClock.elapsedRealtime()-checkedBundles<30000)return;
+        checkedBundles=android.os.SystemClock.elapsedRealtime();
+        PluginUpdates target=updates;
+        scanner.execute(()->{
+            boolean changed=target.refresh();
+            if(changed)runOnUiThread(()->{if(!isDestroyed()&&target==updates)plugins.trim();});
+        });
+    }
+    String pluginVersion(){return updates==null?"未连接讲义库":updates.status;}
     private Uri tree;
     private AppUpdates updater;
     boolean canUpdate(){
         return !isFinishing()&&!isDestroyed()&&session!=null&&!session.active()&&!session.loading()
-                &&!session.hasChanges()&&!session.writing()&&!study.open&&(pluginWindow==null||!pluginWindow.isShowing());
+                &&!session.hasChanges()&&!session.writing()&&!plugins.active()&&(picker==null||!picker.isShowing());
     }
     @Override public void updates(){if(canUpdate()){library.hideKeyboard();updater.open();}}
     private boolean scanning, pendingSubjects;
     private SyncMonitor monitor;
     private SyncCenter syncPanel;
     private SettingsPanel options;
-    private Dialog pluginWindow;
-    private final Map<String,Boolean> installedPlugins=new HashMap<>();
+    private Dialog picker;
     private String pendingPlugin;
     private boolean foreground;
     private String vaultName="";
@@ -102,7 +121,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
                         watch.stopIndex();previews.rescan();
                         next.tracker.restore(prefs);next.tracker.store();
                         model.update(entries,prefs.getAll(),next.tracker.result.aliases);
-                        vault=next;lessons=ready;checkingLessons=false;studyIssue="";study.reset();
+                        vault=next;lessons=ready;checkingLessons=false;studyIssue="";plugins.trim();
                         if(monitor!=null&&!monitor.book.records.isEmpty())monitor.check();
                         int moved=next.tracker.result.movedIds.size();
                         shelfChange=moved==0?"目录或学习资料有更新":"已关联 "+moved+" 份移动的讲义";
@@ -138,9 +157,10 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,this::back);
     }
     private void build() {
+        boolean pick=picker!=null&&picker.isShowing();
+        if(pick)picker.dismiss();
         boolean reopen=syncPanel!=null && syncPanel.visible();
         int showOptions=options==null?-1:options.selected();
-        if(panel!=null)panel.detach();
         Ui.palette(prefs.getInt("studioTheme",0));
         Ui ui=new Ui(this);
         root=new FrameLayout(this); root.setBackgroundColor(Ui.PAPER);
@@ -154,13 +174,11 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
             decor.setSystemUiVisibility(Ui.dark?decor.getSystemUiVisibility()&~bars:decor.getSystemUiVisibility()|bars);
         }
         ui.inset(root);
-        panel=new SubjectPanel(ui,study,scanner,previews,this::selectStudy,this::sync,this::showPlugin);
         library=new LibraryScreen(ui,model,prefs,previews,this);
         updater.attach(library);
         reader=session.attach(ui,previews);
         root.addView(library.root,new FrameLayout.LayoutParams(-1,-1));
         root.addView(reader.root,new FrameLayout.LayoutParams(-1,-1));
-        root.addView(panel.root,new FrameLayout.LayoutParams(-1,-1));
         options=new SettingsPanel(ui,this,prefs,previews);
         root.addView(options.root,new FrameLayout.LayoutParams(-1,-1));
         syncPanel=new SyncCenter(ui,this);
@@ -178,10 +196,10 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
             int light=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
             if(controller!=null)controller.setSystemBarsAppearance(Ui.dark?0:light,light);
         }
+        if(pick&&vault!=null)showPicker();
         if(showOptions>=0)options.show(showOptions);
         if(reopen)syncPanel.show();
         refreshSync();
-        if(study.open && vault!=null) panel.show(vault.subjects,lessons,session.path(),session.physicalPage(),false);
     }
     private void switchScreen(boolean reading) {
         library.root.setVisibility(reading?View.GONE:View.VISIBLE);
@@ -243,8 +261,9 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     @Override public void reload() {
         if(scanning || session.loading()) return;
         if(tree==null) { choose(); return; }
+        checkedBundles=-30000;refreshBundles();
         watch.stopIndex();shelfIssue="";shelfChange="";
-        vault=null;lessons=null;checkingLessons=false;studyIssue=""; study.reset(); model.populated=false; scanning=true; library.scanning(); previews.rescan();
+        vault=null;lessons=null;checkingLessons=false;studyIssue=""; plugins.trim(); model.populated=false; scanning=true; library.scanning(); previews.rescan();
         Uri selected=tree;
         String id=DocumentsContract.getTreeDocumentId(selected);
         vaultName=id.substring(Math.max(id.lastIndexOf('/'),id.lastIndexOf(':'))+1);
@@ -267,6 +286,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
                     if(isDestroyed()) return;
                     scanning=false; vault=next;lessons=prepared;lastShelfCheck=System.currentTimeMillis();indexBooks(); library.status(result.size()+" 份讲义");
                     refreshSync();
+                    root.postDelayed(plugins::prime,600);
                     if(pendingSubjects && !session.active() && !isFinishing()) {
                         String desired=pendingPlugin;
                         pendingSubjects=false;pendingPlugin=null;
@@ -303,39 +323,29 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     }
     @Override public void theme(int choice) {
         if(session.active()||session.loading())return;
-        library.rememberScroll();
+        plugins.trim();library.rememberScroll();
         prefs.edit().putInt("studioTheme",choice).apply();build();
     }
-    boolean hasPlugin(String subject) {
-        return installedPlugins.computeIfAbsent(subject,s->SubjectWeb.available(this,s));
-    }
-    void showPlugin(String subject) {
-        if(session.loading()||session.writing()||isDestroyed()||isFinishing())return;
-        if(scanning){
-            pendingSubjects=true;pendingPlugin=subject;
-            Toast.makeText(this,"正在准备"+subject+"资料",Toast.LENGTH_SHORT).show();
-            return;
-        }
+    private void showPlugin(String subject){
+        if(session.loading()||session.writing()||isFinishing()||isDestroyed()||plugins.active())return;
+        if(scanning){pendingSubjects=true;pendingPlugin=subject;return;}
         if(vault==null){choose();return;}
-        if(pluginWindow!=null&&pluginWindow.isShowing())return;
         library.hideKeyboard();
-        pluginWindow=SubjectWeb.show(this,tree,vault,subject,item->{
-            if(isDestroyed()||isFinishing())return;
-            if(study.open)panel.visit(item);else selectStudy(item);
-        },()->{if(!study.open)nativeSubject(subject);});
+        plugins.show(tree,vault,lessons,updates,subject,this::selectStudy,this::pluginSaved,this::leftPlugin);
+        checkStudies();
     }
-    @Override public void subject(String subject) {
-        if(hasPlugin(subject)&&prefs.getBoolean("desktop:"+subject,true)){
-            showPlugin(subject);return;
-        }
-        nativeSubject(subject);
-    }
-    void nativeSubject(String subject) {
-        study.initialized=false;study.subject=subject;study.query="";study.kind="全部";study.position=0;
-        subjects();
+    @Override public void subject(String subject){showPlugin(subject);}
+    private void showPicker(){
+        if(picker!=null&&picker.isShowing())return;
+        plugins.prime();refreshBundles();checkStudies();
+        Dialog shown=PluginPicker.show(this,vault.subjects,this::showPlugin);
+        picker=shown;
+        shown.setOnDismissListener(ignored->{if(picker==shown)picker=null;if(!isDestroyed())watch.soon();});
     }
     private void attachMonitor() {
         if(monitor!=null)monitor.close();
+        updates=tree==null?null:new PluginUpdates(this,tree);
+        checkedBundles=-30000;refreshBundles();
         monitor=tree==null?null:new SyncMonitor(this,tree,this::refreshSync);
         if(monitor!=null && foreground)monitor.foreground(true);
     }
@@ -359,16 +369,27 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         if(monitor!=null)monitor.check();
         checkStudies();refreshSync();
     }
+    void leftPlugin(){
+        if(!isDestroyed()){watch.soon();checkStudies();}
+    }
+    void pluginSaved(){
+        refreshSync();
+        if(monitor!=null)monitor.check();
+    }
     private void checkStudies(){
         if(lessons==null||checkingLessons||isDestroyed())return;
         checkingLessons=true;StudyStore current=lessons;
         scanner.execute(()->{
             String problem="";
+            String old=current.fingerprint();
             try{current.refreshStats();}catch(Exception ex){problem="学习回执暂时无法读取，请检查同步目录。";}
+            boolean changed=!old.equals(current.fingerprint());
             String finalMessage=problem;
             runOnUiThread(()->{
                 if(isDestroyed()||current!=lessons)return;
-                checkingLessons=false;studyIssue=finalMessage;refreshSync();
+                checkingLessons=false;studyIssue=finalMessage;
+                if(changed)plugins.updated();
+                refreshSync();
             });
         });
     }
@@ -392,7 +413,11 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
                 !studyIssue.isEmpty()||stats!=null&&(stats.conflicts>0||stats.invalid>0),
                 monitor!=null&&!unlinked&&!monitor.issue.isEmpty(),unlinked,
                 monitor==null?null:monitor.book,tasks);
-        library.syncState(label.text,label.alert?Ui.GOLD:label.confirmed?Ui.GREEN:Ui.SUB,label.confirmed);
+        boolean useReport=monitor!=null&&monitor.devices!=null&&!label.alert&&!unlinked
+                &&monitor.book.pending()==0&&tasks==0;
+        String hint=useReport?monitor.devices.hint(System.currentTimeMillis()):label.text;
+        boolean ready=useReport?"三端已对齐".equals(hint):label.confirmed;
+        library.syncState(hint,label.alert?Ui.GOLD:ready?Ui.GREEN:Ui.SUB,ready);
         updateReaderIndicator();
         syncPanel.display(monitor,session,vault==null?Collections.emptyList():vault.copies,stats,studyIssue);
     }
@@ -405,7 +430,8 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         if(session.loading() || session.writing()) return;
         if(vault==null) { choose(); return; }
         library.hideKeyboard();
-        panel.show(vault.subjects,lessons,session.path(),session.physicalPage(),true);
+        String current=session.active()?vault.subjects.subject(session.path()):"";
+        if(current.isEmpty())showPicker();else showPlugin(current);
     }
     private void selectStudy(SubjectCatalog.Item item) {
         if(session.loading()||session.writing()||vault==null) return;
@@ -420,7 +446,6 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     private void back() {
         if(syncPanel.visible()){syncPanel.hide();return;}
         if(options.visible()){options.hide();return;}
-        if(study.open) { panel.back(); return; }
         if(session.active()) session.back();
         else if(!session.loading()&&!library.up()) finish();
     }
@@ -430,23 +455,24 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     @Override public void onBackPressed() { back(); }
     @Override protected void onResume() {
         super.onResume();foreground=true;updater.resume();
-        watch.attach(tree,true);
+        watch.attach(tree,true);refreshBundles();
+        checkHandler.removeCallbacks(studyTick);checkHandler.post(studyTick);
         if(monitor!=null)monitor.foreground(true);
     }
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if(previews!=null&&level>=TRIM_MEMORY_RUNNING_LOW)previews.trim();
+        if(previews!=null&&level>=TRIM_MEMORY_RUNNING_LOW){previews.trim();plugins.trim();}
     }
     @Override protected void onPause() {
-        watch.attach(tree,false);
+        checkHandler.removeCallbacks(studyTick);watch.attach(tree,false);
         updater.pause();foreground=false;if(monitor!=null)monitor.foreground(false);
-        panel.pause();session.pause(); super.onPause();
+        session.pause(); super.onPause();
     }
     @Override protected void onDestroy() {
-        if(pluginWindow!=null)pluginWindow.dismiss();
-        watch.close();
+        if(picker!=null)picker.dismiss();
+        checkHandler.removeCallbacks(studyTick);watch.close();
         updater.close();
         if(monitor!=null)monitor.close();
-        panel.detach();scanner.shutdown(); previews.close(); session.close(); super.onDestroy();
+        plugins.destroy();scanner.shutdown(); previews.close(); session.close(); super.onDestroy();
     }
 }

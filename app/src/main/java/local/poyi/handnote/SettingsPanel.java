@@ -136,13 +136,10 @@ final class SettingsPanel {
         toggle("小封面","每行显示更多讲义。","smallCovers",false);
     }
     private void plugins() {
-        section("从书库打开");
-        note("开启后，从书库直接进入电脑插件。点「学科中心」即可作答和提交。");
-        for(int i=0;i<SubjectCatalog.SUBJECTS.length;i++){
-            String name=SubjectCatalog.SUBJECTS[i];
-            if(host.hasPlugin(name))toggle(name,"电脑插件  ·  只读","desktop:"+name,true);
-            else link(name,"学科中心  ·  "+Subjects.HINTS[i],()->host.nativeSubject(name));
-        }
+        section("HTML 插件");
+        link("三端同步","查看电脑、华为与联想的接收状态",host::sync);
+        link("检查本机插件包",host.pluginVersion(),host::reload);
+        note("点书库的「插件」选择科目。练习在原页面提交。只有主动提交的答案与评分会同步，数学手写草稿留在本机。");
     }
     private void storage(){
         section("当前仓库");

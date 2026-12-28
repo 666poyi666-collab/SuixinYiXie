@@ -106,6 +106,40 @@ final class SyncCenter {
         u.showDialog(new android.app.AlertDialog.Builder(u.c).setTitle(title)
                 .setMessage(detail).setPositiveButton("关闭",null).create(),408);
     }
+    private void devices(SyncMonitor sync,StudyStats stats){
+        if(sync==null)return;
+        DeviceSnapshot d=sync.devices;
+        if(d==null){
+            section("三端同步","等待电脑报告");
+            caption("保持电脑 Obsidian 和两端同步应用运行。收到设备报告后，这里会分开显示电脑、华为和联想。");
+            return;
+        }
+        boolean stale=d.stale(System.currentTimeMillis());
+        section("设备收件",clock.format(new Date(d.at))+(stale?" · 上次记录":" · 电脑核对"));
+        int local=DeviceSnapshot.device(android.os.Build.BRAND,android.os.Build.MANUFACTURER);
+        for(int i=0;i<3;i++){
+            DeviceSnapshot.Device dev=d.rows[i];
+            String name=DeviceSnapshot.NAMES[i]+(i==local?" · 本机":"");
+            String tag=dev.label(stale);
+            int tone=stale?SUB:dev.outstanding()>0||"error".equals(dev.state)?GOLD:"已对齐".equals(tag)?GREEN:SUB;
+            String detail=dev.detail();
+            if(stale||!"online".equals(dev.state))detail="上次记录  ·  "+detail;
+            LinearLayout item=row(i==0?ic_device:ic_tablet,name,detail,tag,tone);
+            String seen=dev.seen>0?clock.format(new Date(dev.seen)):"尚无记录";
+            String extra=dev.other<0?"":("\n其他文件 "+dev.other+" 项，页面缓存 "+dev.cache+" 项。");
+            u.tap(item,0,10,()->message(name,"电脑核对时间  "+clock.format(new Date(d.at))+
+                "\n最近联机  "+seen+"\n当时状态  "+dev.label(false)+"\n\n"+dev.detail()+extra+
+                "\n\n只反映已入索引的文件。离线后的新改动、未提交草稿和正式导入需另行核实。"));
+        }
+        if(stale)caption("报告已超过有效时间。请打开 Syncthing，确认电脑和两台平板都在运行。");
+        if(stats!=null&&!stats.latest.isEmpty()){
+            String reached=d.arrivals(stats.latest);
+            String topic=Subjects.index(stats.subject)>=0?stats.subject:"学习";
+            caption("最近提交  ·  "+topic+" "+clock.format(new Date(stats.latestTime))+
+                    (reached.isEmpty()?"  ·  等待设备回报":"  ·  已到"+reached));
+        }
+        u.gap(body,5);u.divider(body,false);
+    }
     private void summary(SyncMonitor sync,ReaderSession session,ReceiptBook records){
         int pending=records.pending(),total=records.records.size(),diff=records.different();
         String title,description;
@@ -190,8 +224,9 @@ final class SyncCenter {
             link==null?"通过共享目录检测往返，不发送笔迹。":"上次没有收到回应。请检查两端 Syncthing 和电脑插件。";
         probe.setText(waiting?"正在检测…":"检测电脑连接");
         probe.setEnabled(!waiting);probe.setAlpha(waiting?.55f:1);
-        row(ic_device,"电脑连接",info,waiting?"检测中":answered?"已回应":link==null?"":"未回应",
-                waiting?BLUE:answered?GREEN:link==null?SUB:GOLD);
+        if(waiting||segment==3||link!=null&&!answered)
+            row(ic_device,"连接检测",info,waiting?"检测中":answered?"已回应":link==null?"":"未回应",
+                    waiting?BLUE:answered?GREEN:link==null?SUB:GOLD);
     }
     private void copies(List<String> copies){
         for(String alert:main.shelfAlerts())row(ic_folder,"移动或配对",alert,"待核对",GOLD);
@@ -231,7 +266,9 @@ final class SyncCenter {
         int scrollY=scroll.getScrollY();
         body.removeAllViews();
         ReceiptBook records=sync==null?new ReceiptBook():sync.book;
-        summary(sync,session,records);
+        devices(sync,stats);
+        if(sync==null||sync.devices==null||!sync.issue.isEmpty()||sync.waitingToWrite||records.pending()>0||
+                session.active()&&(session.hasChanges()||!"已保存".equals(session.status())))summary(sync,session,records);
         recent(sync,session,records);
         u.divider(body,false);connection(sync);
         int unresolved=main.unverifiedCopies()+main.shelfAlerts().size();

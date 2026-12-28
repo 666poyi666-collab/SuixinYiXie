@@ -16,6 +16,7 @@ final class SubjectCatalog {
             WORDS=WORD_DIR+"library.json", EN=WORD_DIR+"reading-pack.json", PROGRESS=WORD_DIR+"progress.json",
             INITIAL=WORD_DIR+"initial-state.json", READING=WORD_DIR+"reading-progress.json",
             NOTE_LOG="数学/笔记/.data/note-reviews.jsonl";
+    static final String WEEKLY=".obsidian/plugins/yigou-words/main.js";
     static final List<String> INPUTS=Collections.unmodifiableList(Arrays.asList(MATH,CHEM,BIO,COURSE,CHEM_LOG,
             CN,STATE,SCHEDULE,ATLAS,COACH,WORDS,PROGRESS,EN,READING));
     static final class Item {
@@ -37,6 +38,14 @@ final class SubjectCatalog {
     final Map<String,PdfEntry> books=new HashMap<>();
     final Set<String> ambiguous=new HashSet<>();
     final List<String> errors=new ArrayList<>();
+    // Prepare only the public fields of the shared files while the index already has a parse tree.
+    final Map<String,String> webParts=new HashMap<>();
+    private void webPart(String path,JsonObject source,String... fields){
+        JsonObject copy=new JsonObject();
+        for(String field:fields)if(source.has(field))copy.add(field,source.get(field));
+        String part=copy.toString();
+        if(part.length()<=8*1024*1024)webParts.put(path,part);
+    }
     final Map<String,String> versions=new HashMap<>();
     final Map<String,SubjectData> records=new HashMap<>();
     final SubjectDataIndex index=new SubjectDataIndex(this);
@@ -115,6 +124,10 @@ final class SubjectCatalog {
             if(path.equals(MATH)) math(o);
             else if(path.equals(CHEM)||path.equals(BIO)) jumps(path,o);
             else index.read(path,o);
+            if(path.equals(CN))webPart(path,o,"chinese");
+            if(path.equals(STATE))webPart(path,o,"chinese","settings","revision","schemaVersion","updatedAt");
+            if(path.equals(PROGRESS)||path.equals(INITIAL))
+                webPart(path,o,"progress","logs","settings","referenceSelections","lessonNumber","lessonMarks","recallModel");
         }
         versions.put(path,version);
     }

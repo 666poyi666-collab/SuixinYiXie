@@ -234,3 +234,27 @@ test('bundled desktop adapter, actual isolated files, cache guard and read-back'
   await assert.rejects(io.put(FILE.atlas,'different'));
   delete global.localStorage;
 });
+
+test('reviewed weekly memory engine applies an approved synthetic word only once',{
+  skip:!fs.existsSync(path.join(require('node:os').homedir(),'Documents/Obsidian Vault/.obsidian/plugins/yigou-words/main.js'))||!process.env.STUDY_ROUNDTRIP
+},async()=>{
+  const Plugin=require('./dist/main.js'), io=new Memory();
+  const word={word:'sample',sense:'样例',type:0,ex:'A sample.',source:'synthetic',zh:'样例',legacy:[]};
+  const pack='const YGWeekly = '+JSON.stringify({lessons:[{no:1,items:[word]}]})+';\n';
+  const data=JSON.stringify({progress:{},logs:[],settings:{}});
+  io.files.set(FILE.weekly,pack);
+  io.files.set(FILE.progress,data);
+  const id=io.submit(sample({type:'weekly',subject:'英语',target:'1/0',path:'',source:FILE.weekly,version:hash(pack),
+    title:'sample',ledger:FILE.progress,base:hash(data),params:{day:1,index:0}}));
+  const ids=new Set([id]);
+  const got=await Plugin.runInbox(io,'receive',ids);
+  assert.equal(got.received,1);
+  assert.equal(io.files.get(FILE.progress),data);
+  const applied=await Plugin.runInbox(io,'apply',ids);
+  assert.equal(applied.applied,1,JSON.stringify(applied));
+  await Plugin.runInbox(io,'apply',ids);
+  const result=JSON.parse(io.files.get(FILE.progress));
+  assert.equal(result.logs.length,1);
+  assert.deepEqual(Object.values(result.lessonMarks['1']),[3]);
+  assert.equal(io.files.get(FILE.weekly),pack);
+});

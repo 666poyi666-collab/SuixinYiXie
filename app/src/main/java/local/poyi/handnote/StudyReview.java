@@ -78,7 +78,7 @@ final class StudyReview {
                         ctx.add("progress",p);
                         SubjectData.Status s=StudyEnglish.status(p,c.clock.millis());
                         due=s.due; label=join(" · ",label,s.label); break;
-                    case "reading": due=score<3?at:Long.MAX_VALUE; break;
+                    case "weekly": case "reading": due=score<3?at:Long.MAX_VALUE; break;
                     case "memory": due=when(LocalDate.parse(day(at)).plusDays(1).toString()); break;
                     case "zh":
                         String day=day(at);
@@ -129,8 +129,12 @@ final class StudyReview {
         d.status=status;
         return ctx;
     }
+    JsonObject projectedWord(SubjectData d){return obj(project(d),"progress");}
     void refresh() {
-        for(SubjectData d:c.records.values()) if(!journal.history(d.key()).isEmpty()||journal.blocked(d.key())) project(d);
+        for(String key:journal.keys()){
+            SubjectData d=c.records.get(key);
+            if(d!=null)project(d);
+        }
     }
     private static void button(List<StudyAction> a,String id,String label) { a.add(new StudyAction(id,label,"",false,false)); }
     private static void text(List<StudyAction> a,String id,String label,String hint) { a.add(new StudyAction(id,label,hint,true,false)); }
@@ -187,6 +191,7 @@ final class StudyReview {
                 toggle(a,"retell","已复述",yes(ctx,"done"));
                 toggle(a,"mark","收藏",yes(ctx,"star")); break;
             case "problem": results(a,RESULTS); break;
+            case "weekly":ratings(a,"忘了","模糊","记得");break;
             case "word":
                 JsonObject p=obj(ctx,"progress");
                 int mode=StudyEnglish.mode(p);

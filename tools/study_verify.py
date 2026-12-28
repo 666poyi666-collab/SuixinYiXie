@@ -80,7 +80,7 @@ module.exports={Plugin:class{},Modal,PluginSettingTab:class{},Setting:class{},
         env = dict(os.environ, STUDY_FIXTURE=str(fixture), STUDY_EVENTS=str(events), STUDY_ROUNDTRIP=str(roundtrip))
         env["NODE_PATH"] = os.pathsep.join(filter(None,[str(stub.parent), os.environ.get("NODE_PATH","")]))
         run("node", PLUGIN / "build.cjs", env=env)
-        run("node", "--test", PLUGIN / "receiver.test.cjs", PLUGIN / "auto-receive.test.cjs", env=env)
+        run("node", "--test", PLUGIN / "receiver.test.cjs", PLUGIN / "auto-receive.test.cjs", PLUGIN / "devices.test.cjs", env=env)
         run("java", "-Dfile.encoding=UTF-8", f"-Dstudy.roundtrip={roundtrip}", *runner, PACKAGE + ".StudyReceiptTest")
         print("六科隔离往返验证通过。")
 

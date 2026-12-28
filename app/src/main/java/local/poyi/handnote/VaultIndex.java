@@ -60,6 +60,21 @@ final class VaultIndex {
         }
     }
     private final Map<String,Uri> inputs=new HashMap<>();
+    private final Map<String,String> pluginCache=new HashMap<>();
+    private final Map<String,Integer> pluginSizes=new HashMap<>();
+    private int cachedChars;
+    String pluginData(String path,int limit,StudyFiles io)throws IOException{
+        String raw=pluginCache.get(path);
+        if(raw!=null&&pluginSizes.get(path)<=limit)return raw;
+        return io.read(path,limit);
+    }
+    private void indexPlugin(String path,String raw){
+        subjects.read(path,raw);
+        if(!subjects.webParts.containsKey(path)&&cachedChars+raw.length()<=12*1024*1024){
+            pluginSizes.put(path,raw.getBytes(StandardCharsets.UTF_8).length);
+            pluginCache.put(path,raw);cachedChars+=raw.length();
+        }
+    }
     final SubjectCatalog subjects=new SubjectCatalog();
     final Map<String,Uri> sidecars=new HashMap<>();
     final Set<String> inks=sidecars.keySet();
@@ -91,7 +106,7 @@ final class VaultIndex {
         if(tracker!=null)for(Map.Entry<String,PdfEntry> alias:tracker.result.aliases.entrySet())
             subjects.books.putIfAbsent(alias.getKey(),alias.getValue());
         for(String path:SubjectCatalog.INPUTS) if(inputs.containsKey(path)) {
-            try { subjects.read(path,text(path,8*1024*1024)); }
+            try { indexPlugin(path,text(path,8*1024*1024)); }
             catch(Exception e) { subjects.errors.add(path); }
         }
         for(String path:new TreeSet<>(inputs.keySet())) if(SubjectCatalog.note(path)) {
@@ -134,16 +149,23 @@ final class VaultIndex {
                 throw new IOException("读取目录失败 " + prefix);
             while(cursor.moveToNext()) {
                 String id=cursor.getString(0), name=cursor.getString(1);
-                if(name==null || name.startsWith(".")) continue;
+                if(name==null||name.isEmpty()||name.contains("/"))continue;
+                // The English weekly word list has one fixed data source. Ignore every other desktop plugin.
+                if(name.startsWith(".")&&!StudyJournal.watchDirectory(prefix+name)
+                        &&!(prefix.isEmpty()&&name.equals(".obsidian")))continue;
                 String key=prefix+name;
+                if(key.startsWith(".obsidian/")&&!key.equals(".obsidian/plugins")&&
+                        !key.equals(".obsidian/plugins/yigou-words")&&!key.equals(SubjectCatalog.WEEKLY))continue;
                 boolean dir=Document.MIME_TYPE_DIR.equals(cursor.getString(2));
                 if(!dir&&(name.toLowerCase(Locale.ROOT).endsWith(".pdf")||name.endsWith(".pdf.ink.json")
-                        ||SubjectCatalog.INPUTS.contains(key)||SubjectCatalog.note(key))){
+                        ||SubjectCatalog.INPUTS.contains(key)||SubjectCatalog.note(key)||StudyJournal.watches(key)&&!key.startsWith(StudyJournal.ROOT+"/"))){
                     if(versions.put(key,id+"|"+cursor.getLong(3)+"|"+cursor.getLong(4))!=null)
                         throw new IOException("发现相同路径的文件，请核对目录");
                 }
                 if(dir) {
-                    if(!name.equalsIgnoreCase("node_modules") && !(prefix.equals("生物语文/插件源码/")&&!name.equals("src"))) dirs.put(id,prefix+name+"/");
+                    if(prefix.equals("数学/笔记/.data/")||prefix.equals(StudyAtlasSource.BASE))continue;
+                    if(!name.equalsIgnoreCase("node_modules")&&(!prefix.equals("生物语文/插件源码/")||
+                            name.equals("src")||StudyJournal.watchDirectory(key)))dirs.put(id,prefix+name+"/");
                 } else if(name.endsWith(".pdf.ink.json")){
                     sidecars.put(key.substring(0,key.length()-9),DocumentsContract.buildDocumentUriUsingTree(tree,id));
                     lengths.put(key,cursor.getLong(4));

@@ -20,6 +20,8 @@ final class SubjectWebData {
     private final Read read, scannedCard;
     private final BooleanSupplier closed;
     private int size;
+    private Map<String,String> projected=Collections.emptyMap();
+    SubjectWebData projected(Map<String,String> parts){projected=parts;return this;}
 
     SubjectWebData(Read read, Read scannedCard, BooleanSupplier closed) {
         this.read = read;
@@ -97,18 +99,24 @@ final class SubjectWebData {
         put("books", JSON.toJson(policy.books));
         put("dark", Boolean.toString(dark));
         switch (subject) {
+            case "物理":break;
             case "语文":
                 // Shared files contain biology too. Never send it to the Chinese page.
-                subset("library", read(CN, 8), "chinese");
-                subset("state", read(STATE, 8), "chinese", "settings", "revision", "schemaVersion", "updatedAt");
+                if(projected.containsKey(CN))put("library",projected.get(CN));
+                else subset("library", read(CN, 8), "chinese");
+                if(projected.containsKey(STATE))put("state",projected.get(STATE));
+                else subset("state", read(STATE, 8), "chinese", "settings", "revision", "schemaVersion", "updatedAt");
                 optional("schedule", SCHEDULE, 1, false);
                 break;
             case "英语":
                 put("library", read(WORDS, 12));
-                String progress = read(PROGRESS, 8);
-                // Drop desktop sessions, including any saved answer drafts or handwriting.
-                subset("progress", progress == null ? read(INITIAL, 8) : progress,
-                        "progress", "logs", "settings", "referenceSelections");
+                String ready=projected.getOrDefault(PROGRESS,projected.get(INITIAL));
+                if(ready!=null)put("progress",ready);
+                else {
+                    String progress=read(PROGRESS,8);
+                    subset("progress", progress==null?read(INITIAL,8):progress,
+                            "progress","logs","settings","referenceSelections","lessonNumber","lessonMarks","recallModel");
+                }
                 optional("plan", WORD_DIR + "study-plan.json", 3, false);
                 optional("reading", EN, 4, false);
                 optional("readingState", READING, 2, false);

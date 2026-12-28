@@ -17,6 +17,35 @@ final class StudyEnglish {
     private int start;
     StudyEnglish(SubjectCatalog c) { this.c=c; }
 
+    // Consume only the static JSON data. No executable text from a vault is loaded.
+    String weekly;
+    void weekly(String source){
+        if(source==null)return;
+        String prefix="const YGWeekly = ";
+        int i=source.indexOf(prefix);
+        if(i<0||source.lastIndexOf(prefix)!=i)return;
+        int end=source.indexOf('\n',i);
+        if(end<0)return;
+        String raw=source.substring(i+prefix.length(),end).trim();
+        if(!raw.startsWith("{")||!raw.endsWith("};"))return;
+        raw=raw.substring(0,raw.length()-1);
+        JsonObject data=parse(raw).getAsJsonObject();
+        if(list(data,"lessons").size()>500)throw new IllegalArgumentException();
+        for(JsonElement item:list(data,"lessons")){
+            JsonObject lesson=obj(item);int day=num(lesson,"no"),index=0;
+            if(day<1||list(lesson,"items").size()>5000)throw new IllegalArgumentException();
+            for(JsonElement element:list(lesson,"items")){
+                JsonObject entry=obj(element);
+                String word=str(entry,"word");
+                if(word.isEmpty()||word.length()>300)throw new IllegalArgumentException();
+                SubjectData d=new SubjectData("weekly",day+"/"+index,WEEKLY).ledger(PROGRESS);
+                d.meta=fields("day",day,"index",index++);
+                d.content(join("\n",word,str(entry,"ex")),join("\n",str(entry,"sense"),str(entry,"zh")));
+                c.entry("英语",num(entry,"type")==0?"预习词":"预习短语",word,word,"第 "+day+" 天",d);
+            }
+        }
+        c.versions.put(WEEKLY,hash(source));weekly=raw;
+    }
     void words(JsonObject library) {
         JsonObject raw=library.getAsJsonObject("words");
         for(JsonElement row:library.getAsJsonArray("cards")) {

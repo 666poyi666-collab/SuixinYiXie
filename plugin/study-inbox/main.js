@@ -6,6 +6,7 @@ const {Plugin,Modal,Notice,PluginSettingTab,Setting}=require('obsidian');
 const {ROOT,FILE,safeName,check}=require('./protocol');
 const {inspect,run}=require('./receiver');
 const {AutoReceiver}=require('./auto-receive');
+const {DeviceReports}=require('./devices');
 
 class DesktopIO {
   constructor(app,active=()=>true) {
@@ -192,6 +193,13 @@ class Settings extends PluginSettingTab {
   display() {
     this.containerEl.empty();
     new Setting(this.containerEl)
+      .setName('三端同步状态')
+      .setDesc('从电脑本机 Syncthing 读取队列，只向当前讲义库写入核对时间、数量和最近提交的到达情况。')
+      .addToggle(t=>t.setValue(this.owner.reporting).onChange(async value=>{
+        try { await this.owner.setReports(value); }
+        catch {t.setValue(this.owner.reporting);new Notice('未能保存设备状态设置');}
+      }));
+    new Setting(this.containerEl)
       .setName('自动接收平板学习记录')
       .setDesc('只写收件副本和签收回执。同步异常时暂停。关闭后仍可手动接收，正式导入始终需要确认。')
       .addToggle(t=>t.setValue(this.owner.enabled).onChange(async value=>{
@@ -212,12 +220,13 @@ module.exports=class StudyInbox extends Plugin {
     catch { config={autoReceive:false}; }
     if(!this.live) return;
     this.enabled=config==null||config.autoReceive===true;
+    this.reporting=config?.deviceReports===true;
     for(const [mode,name] of [['receive','接收平板学习记录'],['apply','核对并导入已收记录']])
       this.addCommand({id:mode,name,callback:()=>this.preview(mode)});
     this.addSettingTab(new Settings(this.app,this));
     this.app.workspace.onLayoutReady(()=>{
       if(!this.live) return;
-      this.layout=true; this.restart();
+      this.layout=true; this.restart(); this.restartReports();
     });
   }
   restart() {
@@ -226,18 +235,35 @@ module.exports=class StudyInbox extends Plugin {
     this.auto=new AutoReceiver(this.io,work=>this.exclusive(work));
     this.auto.start();
   }
+  restartReports(){
+    this.reports?.stop();this.reports=null;
+    if(!this.layout||!this.live||!this.reporting)return;
+    this.reports=new DeviceReports(this.io);this.reports.start();
+  }
+  async setReports(value){
+    if(!this.live)return;
+    const old=this.reporting;
+    this.reporting=value===true;
+    try{await this.persistOptions();}
+    catch(error){this.reporting=old;throw error;}
+    this.restartReports();
+  }
+  persistOptions(){
+    this.saving=(this.saving||Promise.resolve()).catch(()=>{}).then(()=>{
+      if(this.live)return this.saveData({autoReceive:this.enabled,...(this.reporting?{deviceReports:true}:{})});
+    });
+    return this.saving;
+  }
   async setAuto(value) {
     if(!this.live) return;
     this.enabled=value===true;
     this.restart();
-    this.saving=(this.saving||Promise.resolve()).catch(()=>{}).then(()=>{
-      if(this.live) return this.saveData({autoReceive:this.enabled});
-    });
-    try { await this.saving; }
+    try { await this.persistOptions(); }
     catch(error) { this.enabled=false; this.restart(); throw error; }
   }
   onunload() {
     this.live=false;
+    this.reports?.stop();this.reports=null;
     this.auto?.stop(); this.auto=null;
     this.modal?.close(); this.modal=null;
   }
@@ -283,3 +309,4 @@ module.exports=class StudyInbox extends Plugin {
 
 // Exposed for isolated filesystem tests of the exact bundled adapter.
 module.exports.DesktopIO=DesktopIO;
+module.exports.runInbox=run;

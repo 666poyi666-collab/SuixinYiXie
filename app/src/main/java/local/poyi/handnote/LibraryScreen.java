@@ -301,15 +301,15 @@ final class LibraryScreen {
         int favorites=model.stars.size(), read=model.times.size();
         navItem("@recent","最近阅读",ic_clock,read,SUB);
         navItem("@stars","星标讲义",ic_star,favorites,SUB);
-        LinearLayout study=wide?u.row():railIcon(ic_subject,BLUE,"学科");
-        if(wide) {
-            u.pad(study,10,0);
-            u.add(study,u.icon(ic_subject,BLUE,0),20,20);
-            u.gap(study,10); u.add(study,u.text("学科中心",14,BLUE,true),0,-1);
-            u.add(study,u.icon(ic_right,BLUE,0),16,16);
+        LinearLayout plugins=wide?u.row():railIcon(ic_grid,BLUE,"插件");
+        if(wide){
+            u.pad(plugins,10,0);
+            u.add(plugins,u.icon(ic_grid,BLUE,0),20,20);u.gap(plugins,10);
+            u.add(plugins,u.text("插件",14,TEXT,true),0,-1);
+            u.add(plugins,u.icon(ic_right,FAINT,0),16,16);
         }
-        study.setContentDescription("学科中心"); study.setTooltipText("学科中心");
-        u.tap(study,0,10,actions::subjects); u.add(nav,study,-1,wide?43:54);
+        u.label(plugins,"插件");u.tap(plugins,0,11,actions::subjects);
+        u.add(nav,plugins,-1,wide?43:54);
         u.gap(nav,wide?14:3);
         if(wide) {
             TextView foldersTitle=u.text("文件夹",12,FAINT,true); u.pad(foldersTitle,10,0);
@@ -377,15 +377,9 @@ final class LibraryScreen {
         if(model.category.isEmpty() && model.query.isEmpty()) {
             if(prefs.getBoolean("showResume",true)){
                 PdfEntry head=model.history.isEmpty()?model.shown.get(0):model.history.get(0);
-                u.add(recent,resume(head),-1,inner>=660?142:136);
+                u.add(recent,resume(head),-1,inner>=660?120:126);
                 u.gap(recent,10);
             }
-            LinearLayout quick=u.row();
-            for(int n=0;n<SubjectCatalog.SUBJECTS.length;n++){
-                final String subject=SubjectCatalog.SUBJECTS[n];
-                u.add(quick,Subjects.shortcut(u,n,inner/6,()->actions.subject(subject)),0,-1);
-            }
-            u.add(recent,quick,-1,inner<612?72:60);
         }
         list.setSelection(0);
     }
@@ -405,13 +399,13 @@ final class LibraryScreen {
         TextView title=u.text(e.title,inner<590?19:22,TEXT,true);
         title.setTooltipText(e.path);
         u.add(info,title,-1,34);
-        u.gap(info,12);
+        u.gap(info,6);
         LinearLayout actionsRow=u.row();
         LinearLayout start=u.row();start.setGravity(Gravity.CENTER);
         u.add(start,u.text(started?"继续书写":"开始阅读",13,0xffffffff,true),-2,-1);
         u.gap(start,8);u.add(start,u.icon(ic_arrow,0xffffffff,0),16,16);
         start.setBackground(u.shape(warm?0xff90552a:0xff315ae6,19,0));
-        u.add(actionsRow,start,108,36);
+        u.add(actionsRow,start,100,33);
         if(started) {
             int total=prefs.getInt("total:"+e.id,0);
             String at="第 "+(page(e)+1)+" 页"+(total>0?"  /  "+total:"");

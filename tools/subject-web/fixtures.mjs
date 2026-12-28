@@ -16,7 +16,7 @@ const word = (name,i) => ({id:'card'+i,headwordId:'ew:'+name,headword:name,kind:
   pos:'n.',members:i?[]:[{wordId:'ew:samples',pos:'n.',meaning:'复数示例',position:1}],highlightHtml:'<b>'+name+'</b><img src="invalid" onerror="window.injected=true">'})
 const words=['sample','example']
 export const fixtures = {
-  zh: {library:{chinese:{items:[passage(1),passage(2)]}},state:{chinese:{plan:{[today]:["s1","s2"]}},settings:{activeChineseVolume:'必修上'}}},
+  zh: {library:{chinese:{items:[passage(1),passage(2)]}},state:{chinese:{schedules:{s1:{state:0,due:'2026-01-01T00:00:00Z',stability:0,difficulty:0,elapsedDays:0,scheduledDays:0,learningSteps:0,reps:0,lapses:0,lastReviewAt:null}},events:[],plan:{[today]:["s1","s2"]}},settings:{activeChineseVolume:'必修上'}}},
   en: {books:['英语/背单词/阅读练习/示例.pdf'],library:{cards:words.map(word),
     words:Object.fromEntries([...words,'samples'].map(w=>['ew:'+w,{word:w,inBook:1,id:'ew:'+w}]))},
     progress:{progress:{},logs:[],settings:{testAllMembers:true}},reading:{edition:'demo',start:1,days:[[0,1]],docs:['测试册'],

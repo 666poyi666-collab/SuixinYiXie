@@ -53,6 +53,10 @@ final class StudyStore {
                 if(initial!=null) catalog.read(INITIAL,initial);
             } catch(IOException | RuntimeException error) { problem(PROGRESS); }
         }
+        if(catalog.versions.containsKey(PROGRESS)&&catalog.versions.containsKey(WORDS)){
+            try{catalog.index.english.weekly(io.read(WEEKLY,2*1024*1024));}
+            catch(IOException|RuntimeException invalid){problem(WEEKLY);}
+        }
         StudyBiology bio=catalog.index.biology;
         if(catalog.versions.containsKey(ATLAS)) {
             for(String path:bio.sources()) try {
@@ -129,10 +133,41 @@ final class StudyStore {
         return io.picture(image);
     }
     StudyStats stats() { return journal.stats(); }
+    String fingerprint(){return journal.fingerprint();}
+    String revision(String subject){return journal.revision(subject);}
+    synchronized String pendingActions(String subject){
+        ArrayList<StudyJournal.Entry> rows=new ArrayList<>();
+        for(String key:journal.keys()){
+            SubjectData d=catalog.records.get(key);
+            if(d==null||journal.blocked(key))continue;
+            for(StudyJournal.Entry e:journal.history(d.key())){
+                if(!e.state.equals("applied")&&subject.equals(str(e.event,"subject"))&&
+                        str(e.event,"version").equals(review.version(d))&&str(e.event,"base").equals(review.base(d)))
+                    rows.add(e);
+            }
+        }
+        rows.sort(Comparator.comparingLong(e->when(str(e.event,"at"))));
+        JsonArray projected=new JsonArray();
+        for(StudyJournal.Entry e:rows){
+            JsonObject event=e.event;
+            String action=str(event,"action");
+            if(action.equals("note")||action.equals("explain")||action.equals("mistake"))continue;
+            JsonObject row=fields("key",e.key,"action",action,"at",str(event,"at"),"label",str(event,"label"),
+                    "value",action.equals("paper")?str(event,"text"):"","day",day(when(str(event,"at"))));
+            if(e.key.startsWith("word/"))row.add("progress",review.projectedWord(catalog.records.get(e.key)));
+            projected.add(row);
+        }
+        return projected.toString();
+    }
+    synchronized boolean changedSince(StudyCard card){
+        return card!=null&&(journal.blocked(card.item.data.key())||
+                !journal.head(card.item.data.key()).equals(card.previous));
+    }
     synchronized StudyStats refreshStats() throws IOException {
         try {
+            String previous=journal.fingerprint();
             StudyStats result=journal.refresh();
-            review.refresh();
+            if(!previous.equals(journal.fingerprint()))review.refresh();
             return result;
         } catch(RuntimeException invalid) { throw new IOException("无法核对学习收件状态"); }
     }
@@ -184,7 +219,7 @@ final class StudyStore {
         if(strokes!=null && (!card.canWrite||!action.rating)) throw new IOException("仅数学重做评分可提交笔迹");
         String ink=strokes==null?"":StudyDraft.encode(strokes);
         String intent=hash(fields("action",action.id,"text",value,"ink",hash(ink)).toString());
-        journal.refresh();
+        refreshStats();
         if(journal.blocked(d.key())) throw new IOException("此卡有冲突，请先核对电脑记录");
         if(!journal.head(d.key()).equals(card.previous)) {
             for(StudyJournal.Entry e:journal.history(d.key())) if(card.previous.equals(e.parent)&&intent.equals(e.intent))

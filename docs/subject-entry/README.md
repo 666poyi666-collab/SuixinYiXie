@@ -36,7 +36,7 @@
 
 | 顺序 | 拟议位置 | 通过条件 |
 |---|---|---|
-| A | SubjectCatalog.java、SubjectPanel.java、LibraryScreen.java、ReaderScreen.java | 六科入口可发现，来源和可用状态清楚。横竖屏切换、收起、书写互不干扰 |
+| A | SubjectCatalog.java、PluginPicker.java、StudyPortal.java、LibraryScreen.java、ReaderScreen.java | 六科入口可发现，来源和可用状态清楚。横竖屏切换、收起、书写互不干扰 |
 | B | QuestionIndex.java、StudyNavigator.java、ReaderSession.java、PdfInkView.java | 数学只读样板。数心配练第 8、9 题分别进物理页 5、6。2000 题第 993 题进物理页 258，显示书本 251 页，滚至归一化锚点 (0.0782, 0.068)。同名文件不串，返回原讲义位置，未保存或保存失败不丢笔 |
 | C | 各科数据适配器、ObsidianLauncher.java | 复用生物、化学已有题卡，再接语文和英语。物理资料可先读，课程路线有可靠来源后再接。断网、缺插件、缺文件、索引过期均提供明确提示 |
 | D | 各科学习系统正式写入接口，独立评审 | 重试不重复记账，浏览不改状态，外部写入与平板草稿不互相覆盖。原始讲义不做测试写入 |

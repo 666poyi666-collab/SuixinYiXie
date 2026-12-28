@@ -1,4 +1,4 @@
-// This document is the lifetime boundary. No network client, JS bridge or persistent storage.
+// One document per subject. Typed messages go through portal.js, with no direct file or network access.
 export const root = document.getElementById('root')
 const tabs = document.getElementById('modes')
 const notice = document.getElementById('notice')
@@ -86,7 +86,7 @@ function failed() {
   const el = document.createElement('p')
   el.className = 'sw-status'
   el.setAttribute('role','alert')
-  el.textContent = '该页资料未同步、格式不兼容或加载失败。可切换其他页面，或返回原生学科中心核对资料。'
+  el.textContent = '该页资料未同步、格式不兼容或加载失败。可切换其他页面，或回书库核对同步状态。'
   // Keep independent tabs accessible if one plugin encounters a malformed record.
   const active = root.querySelector('.sw-view:not([hidden])')
   ;(active || root).replaceChildren(el)
@@ -161,9 +161,10 @@ export function safeMarkup(parent, html) {
           !/url|expression|image-set|@|\\|\/\*|[<>]/i.test(value)) continue
       el.removeAttribute(attr.name)
     }
-    if (el.hasAttribute('data-answer')) el.readOnly = true
+    if (el.hasAttribute('data-answer')&&!document.getElementById('sx-host')) el.readOnly=true
     if (el.hasAttribute('data-ref')) el.disabled = true
-    if (el.matches('[data-action="read-score"],[data-action="read-level"],[data-action="read-listen"],'+
+    if (!document.getElementById('sx-host')&&el.matches('[data-action="read-score"],[data-action="read-level"]'))el.remove()
+    if (el.matches('[data-action="read-listen"],'+
        '[data-action="read-copy"],[data-action="read-hearOption"],[data-action="speak"],[data-view="settings"]')) el.remove()
   }
   parent.replaceChildren(template.content)

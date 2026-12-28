@@ -1,4 +1,5 @@
 import {read,notify,overlay} from './host.js'
+import {enabled,button,openReview} from './portal.js'
 import {MistakeView} from './ybt-mistakes/main.js'
 
 export function mount(el) {
@@ -23,6 +24,7 @@ export function showCard(content,body,text,card) {
     details.append(label,document.createTextNode(text))
     body.append(document.createTextNode(question),details)
   }
+  if(enabled&&card.path)content.append(button('手写重做与订正',()=>openReview('math/'+card.path),'sp-btn sp-main'))
   content.append(body)
   overlay(content)
   // Only typeset text nodes in the open card. Never feed Markdown into innerHTML.

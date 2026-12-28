@@ -203,6 +203,21 @@ async function chemistry(tx,e,id,score) {
 }
 async function english(tx,e,id,score) {
   const p=e.params;
+  if(e.type==='weekly'){
+    const source=await tx.get(FILE.weekly);
+    const raw=source.match(/^const YGWeekly = (\{[^\r\n]+\});\r?$/m);
+    check(raw&&Number.isInteger(p.day)&&Number.isInteger(p.index)&&p.index>=0&&e.target===p.day+'/'+p.index,'预习词表不匹配');
+    const item=one(parse(raw[1]).lessons,l=>l.no===p.day).items[p.index];
+    check(item&&item.word===e.title&&[1,2,3].includes(score),'词项不匹配');
+    const data=parse(await tx.get(FILE.progress)),engine=require('sxxy-memory');
+    check(object(data.progress)&&Array.isArray(data.logs)&&engine,'需要英语记忆引擎');
+    const key=engine.key(item);
+    check(!data.progress[key]?.updatedAt||Date.parse(data.progress[key].updatedAt)<=Date.parse(e.at),'已有新的记忆进度');
+    const applied=engine.apply(data,item,score,{day:day(e.at).replaceAll('-',''),now:e.at,mode:item.type?'phrases':'words'});
+    applied.log.id=applied.log.encounterId='study:'+id;
+    data.lessonMarks={...data.lessonMarks,[p.day]:{...data.lessonMarks?.[p.day],[key]:score}};
+    await tx.set(FILE.progress,JSON.stringify(data));return;
+  }
   if(e.type==='word') {
     const lib=parse(await tx.get(FILE.words));
     const card=one(lib.cards,c=>c.id===p.cardId);
@@ -268,7 +283,7 @@ async function apply(tx,e,id) {
     case 'zh': case 'segment': case 'image': return shared(tx,e,id,score);
     case 'atlas': case 'branch': case 'redo': return atlas(tx,e,id,score);
     case 'chem': case 'problem': return chemistry(tx,e,id,score);
-    case 'reading': case 'paper': case 'word': return english(tx,e,id,score);
+    case 'reading': case 'paper': case 'word': case 'weekly': return english(tx,e,id,score);
     default: check(false,'尚不支持此操作');
   }
 }

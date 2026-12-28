@@ -14,9 +14,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.function.Consumer;
 
-/** Offline plugin UI. The sole outbound operation is a confirmed visit to a native catalog PDF. */
+/** Offline HTML host. One origin-bound port per subject and at most two live pages. */
 final class SubjectWeb {
-    private SubjectWeb() {}
+
 
     static boolean supports(String subject) {
         return SubjectWebPolicy.code(subject) != null;
@@ -38,67 +38,113 @@ final class SubjectWeb {
         } catch (IOException e) { return false; }
     }
 
-    static Dialog show(Activity activity, Uri tree, VaultIndex vault, String subject,
-                       Consumer<SubjectCatalog.Item> openPage, Runnable study) {
-        if (activity.isFinishing() || activity.isDestroyed()) return null;
-        if (tree == null || vault == null || !available(activity, subject)) {
-            return new AlertDialog.Builder(activity).setTitle("离线插件")
-                    .setMessage(!supports(subject) ? "该科目请使用原生学科中心。" :
-                            tree == null || vault == null ? "请先选择并扫描学习目录。" : "此版本未包含该科目的离线资源，请使用原生学科中心。")
-                    .setPositiveButton("知道了", null).show();
+    private final Activity activity;
+    private final java.util.concurrent.Executor io;
+    private final LinkedHashMap<String,Client> cached=new LinkedHashMap<>(4,.75f,true);
+    private WebView spare;
+    private boolean destroyed;
+    SubjectWeb(Activity activity,java.util.concurrent.Executor io){this.activity=activity;this.io=io;}
+    void prime(){
+        if(destroyed||spare!=null||!cached.isEmpty()||activity.isDestroyed())return;
+        try{
+            WebView view=new WebView(activity);
+            spare=view;
+            secure(view,new WebViewClient(){
+                @Override public boolean onRenderProcessGone(WebView v,RenderProcessGoneDetail d){
+                    if(spare==v){spare=null;v.destroy();}
+                    return true;
+                }
+            });
+            // Start the local renderer on idle, without reading any lesson or evaluating its code.
+            view.loadUrl("about:blank");
+        }catch(RuntimeException|LinkageError unavailable){
+            if(spare!=null){spare.destroy();spare=null;}
         }
-        Dialog dialog = new Dialog(activity, android.R.style.Theme_Material_Light_NoActionBar);
-        Ui ui = new Ui(activity);
-        LinearLayout layout = ui.col(), bar = ui.row();
+    }
+    void trim(){
+        if(spare!=null){spare.destroy();spare=null;}
+        Iterator<Client> it=cached.values().iterator();
+        while(it.hasNext()){
+            Client client=it.next();
+            if(!client.dialog.isShowing()){it.remove();client.release(client.web);}
+        }
+    }
+    void destroy(){
+        destroyed=true;trim();
+        for(Client client:cached.values()){
+            client.dialog.dismiss();client.release(client.web);
+        }
+        cached.clear();
+    }
+    boolean active(){for(Client c:cached.values())if(c.live())return true;return false;}
+    void updated(){
+        for(Client c:cached.values())if(c.live()&&c.port!=null)c.publish("{\"event\":\"progress\"}");
+    }
+    private void prune(){
+        while(cached.size()>2){
+            Iterator<Client> iter=cached.values().iterator();
+            Client c=iter.next();iter.remove();c.release(c.web);
+        }
+    }
+    void show(Uri tree,VaultIndex vault,StudyStore store,PluginUpdates updates,String subject,
+              Consumer<SubjectCatalog.Item> openPage,Runnable changed,Runnable leave) {
+        if(destroyed||activity.isFinishing()||activity.isDestroyed()||active())return;
+        long start=android.os.SystemClock.elapsedRealtime();
+        PluginBundle bundle=updates==null?null:updates.get(subject);
+        Client old=cached.get(subject);
+        if(old!=null){
+            if(old.vault==vault&&old.bundle==bundle&&!old.closed&&old.ready&&!old.failed&&old.dark==Ui.dark&&old.current()){
+                old.web.onResume();old.dialog.show();old.openedAt=start;old.hits++;
+                old.publish("{\"event\":\"resume\"}");old.measure("warm");
+                return;
+            }
+            cached.remove(subject);old.release(old.web);
+        }
+        if(tree==null||vault==null||store==null||!supports(subject)||bundle==null&&!available(activity,subject)){
+            new AlertDialog.Builder(activity).setTitle("插件暂不可用")
+                    .setMessage("请检查本机讲义库和插件版本。")
+                    .setPositiveButton("知道了",null).show();return;
+        }
+        Dialog dialog=new Dialog(activity,android.R.style.Theme_Material_Light_NoActionBar);
+        Ui ui=new Ui(activity);
+        LinearLayout layout=ui.col(),bar=ui.row();
         layout.setBackgroundColor(Ui.PAPER);
-        bar.setPadding(ui.d(5),0,ui.d(11),0);
-        ui.add(bar,ui.button(R.drawable.ic_back,"返回",dialog::dismiss),44,44);
+        ui.pad(bar,7,0);
+        ui.add(bar,ui.button(R.drawable.ic_back,"返回",dialog::dismiss),42,42);
         int index=Subjects.index(subject);
-        ui.add(bar,ui.icon(Subjects.GLYPHS[index],Subjects.color(index),0),21,21);
-        ui.gap(bar,9);
-        ui.add(bar,ui.text(subject + " · 电脑插件",15,Ui.TEXT,true),0,-1);
-        ui.add(bar,ui.text(ui.width<600?"仅浏览":"网页练习不保存",12,Ui.SUB,false),-2,-1);
-        ui.gap(bar,12);
-        TextView desk=ui.center("学科中心",13,Ui.BLUE,true);
-        ui.label(desk,"进入"+subject+"学科中心作答和提交");
-        ui.tap(desk,Ui.TINT,12,()->{
-            if(!dialog.isShowing())return;
-            dialog.dismiss();
-            if(!activity.isFinishing()&&!activity.isDestroyed())study.run();
-        });
-        ui.add(bar,desk,88,36);
-        ui.add(layout,bar,-1,46);
-        ui.divider(layout, false);
-        FrameLayout content = new FrameLayout(activity);
-        ui.add(layout, content, -1, 0);
-        TextView status = ui.text("正在读取本机资料…", 16, Ui.SUB, false);
-        status.setMaxLines(6);
-        status.setGravity(Gravity.CENTER);
-        status.setBackgroundColor(Ui.PAPER);
-        status.setClickable(true);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        ui.pad(status, 24, 12);
-        dialog.setContentView(layout);
-        fitWindow(dialog.getWindow(), layout);
-        Client client = new Client(activity, dialog, tree, vault, subject, openPage, status);
-        WebView web = null;
-        try {
-            web = new WebView(activity);
-            WebView owned = web;
-            dialog.setOnDismissListener(ignored -> client.release(owned));
-            secure(web, client);
-            content.addView(web, new FrameLayout.LayoutParams(-1, -1));
-            content.addView(status, new FrameLayout.LayoutParams(-1, -1));
-            if (Build.VERSION.SDK_INT >= 29) watchRenderer(web, client);
-            dialog.show();
-            status.postDelayed(client.slow, 10000L);
+        ui.add(bar,ui.icon(Subjects.GLYPHS[index],Subjects.color(index),0),20,20);ui.gap(bar,8);
+        ui.add(bar,ui.text(subject,15,Ui.TEXT,true),0,-1);
+        TextView sync=ui.text("",12,Ui.SUB,false);ui.pad(sync,9,0);ui.add(bar,sync,-2,-1);
+        ui.add(layout,bar,-1,44);ui.divider(layout,false);
+        FrameLayout content=new FrameLayout(activity);ui.add(layout,content,-1,0);
+        TextView status=ui.text("正在打开"+subject+"…",15,Ui.SUB,false);
+        status.setMaxLines(5);status.setGravity(Gravity.CENTER);status.setBackgroundColor(Ui.PAPER);
+        status.setClickable(true);status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ui.pad(status,24,12);dialog.setContentView(layout);fitWindow(dialog.getWindow(),layout);
+        Client client=new Client(activity,dialog,tree,vault,subject,openPage,status,store,io,changed,sync,bundle);
+        client.openedAt=start;
+        try{
+            WebView web=spare==null?new WebView(activity):spare;spare=null;
+            client.web=web;
+            dialog.setOnDismissListener(ignored->{
+                if(!client.closed&&!dialog.isShowing()){
+                    web.onPause();
+                    if(!client.ready||client.failed){cached.remove(subject,client);client.release(web);}
+                    leave.run();
+                }
+            });
+            secure(web,client);
+            content.addView(web,new FrameLayout.LayoutParams(-1,-1));
+            content.addView(status,new FrameLayout.LayoutParams(-1,-1));
+            if(Build.VERSION.SDK_INT>=29)watchRenderer(web,client);
+            cached.put(subject,client);prune();
+            dialog.show();client.badge();status.postDelayed(client.slow,10000L);
             web.loadUrl(SubjectWebPolicy.START);
-            return dialog;
-        } catch (RuntimeException | LinkageError e) {
-            dialog.dismiss();
-            if (web != null) client.release(web);
-            return new AlertDialog.Builder(activity).setMessage("系统网页组件暂不可用，请使用原生学科中心。")
-                    .setPositiveButton("知道了", null).show();
+        }catch(RuntimeException|LinkageError e){
+            cached.remove(subject);dialog.dismiss();
+            if(client.web!=null)client.release(client.web);
+            new AlertDialog.Builder(activity).setMessage("无法打开插件，请检查系统 WebView 后重试。")
+                .setPositiveButton("知道了",null).show();
         }
     }
 
@@ -106,7 +152,7 @@ final class SubjectWeb {
     private static void watchRenderer(WebView web, Client client) {
         web.setWebViewRenderProcessClient(new WebViewRenderProcessClient() {
             @Override public void onRenderProcessUnresponsive(WebView view, WebViewRenderProcess renderer) {
-                client.problem("网页暂时没有响应。可稍候，或点返回使用原生学科中心。");
+                client.problem("网页暂时没有响应。可稍候，或点返回重新打开插件。");
             }
 
             @Override public void onRenderProcessResponsive(WebView view, WebViewRenderProcess renderer) {
@@ -177,7 +223,19 @@ final class SubjectWeb {
         final boolean dark = Ui.dark;
         final Consumer<SubjectCatalog.Item> open;
         final TextView status;
-        boolean ready;
+        boolean ready,failed;
+        WebView web;
+        WebMessagePort port;
+        long openedAt;
+        int queue,hits;
+        volatile String revision="";
+        boolean current(){return revision.equals(store.revision(subject));}
+        final StudyStore store;
+        final PluginBundle bundle;
+        final Runnable changed;
+        final TextView badge;
+        final java.util.concurrent.Executor io;
+        StudyPortal portal;
         final Runnable slow = () -> {
             if (!ready) problem("读取时间较长。可继续等待，或点返回核对目录授权和本机资料。");
         };
@@ -185,7 +243,9 @@ final class SubjectWeb {
         AlertDialog confirmation;
 
         Client(Activity activity, Dialog dialog, Uri tree, VaultIndex vault, String subject,
-               Consumer<SubjectCatalog.Item> open, TextView status) {
+               Consumer<SubjectCatalog.Item> open,TextView status,StudyStore store,
+               java.util.concurrent.Executor io,Runnable changed,TextView badge,PluginBundle bundle) {
+            this.store=store;this.io=io;this.changed=changed;this.badge=badge;this.bundle=bundle;
             this.activity = activity;
             this.dialog = dialog;
             this.vault = vault;
@@ -199,9 +259,73 @@ final class SubjectWeb {
             policy = new SubjectWebPolicy(subject, paths);
         }
 
+        void badge(){
+            StudyStats s=store.stats();
+            badge.setText(ready&&!current()?"新进度已到 · 重开后刷新":s.conflicts+s.invalid>0?"有进度待核对":s.pending>0?"已保存 · "+s.pending+" 条待收件":
+                    s.received>s.applied?"电脑已收件":s.total>0?"已导入":"本机资料");
+        }
+        void measure(String mode){
+            long started=openedAt;
+            web.postVisualStateCallback(started,new WebView.VisualStateCallback(){
+                @Override public void onComplete(long id){
+                    if(!live()||started!=openedAt)return;
+                    if(!failed)status.setVisibility(View.GONE);
+                    android.util.Log.i("SxPlugin",SubjectWebPolicy.code(subject)+" "+mode+" "+
+                            (android.os.SystemClock.elapsedRealtime()-started)+" ms");
+                }
+            });
+        }
+        void publish(String message){
+            if(closed||port==null)return;
+            badge();
+            try{port.postMessage(new WebMessage(message));}catch(IllegalStateException ignored){}
+        }
+        private void channel(WebView view){
+            if(closed||port!=null||!SubjectWebPolicy.START.equals(view.getUrl()))return;
+            WebMessagePort[] pair=view.createWebMessageChannel();port=pair[0];
+            port.setWebMessageCallback(new WebMessagePort.WebMessageCallback(){
+                @Override public void onMessage(WebMessagePort ignored,WebMessage message){
+                    String input=message.getData();
+                    if(closed||input==null||input.length()>4*1024*1024||queue>=16)return;
+                    boolean visible=live();
+                    queue++;
+                    io.execute(()->{
+                        org.json.JSONObject result=new org.json.JSONObject();
+                        boolean saved=false;
+                        try{
+                            org.json.JSONObject req=new org.json.JSONObject(input);
+                            int id=req.getInt("id");
+                            if(id<1)throw new IOException();
+                            result.put("id",id);
+                            if(portal==null)portal=new StudyPortal(subject,vault.subjects,store);
+                            String op=req.getString("op");
+                            if(!visible&&!op.equals("draft"))throw new IOException("页面已离开");
+                            if(op.equals("submit")&&!current())throw new IOException("本学科已有新进度，请核对后重新打开");
+                            result.put("data",portal.handle(req));saved="submit".equals(op);
+                            if(saved)revision=store.revision(subject);
+                        }catch(Exception|OutOfMemoryError ex){
+                            try{result.put("error",ex instanceof IOException&&ex.getMessage()!=null?
+                                    ex.getMessage():"资料已变化或处理失败，请刷新后重试");}
+                            catch(org.json.JSONException ignoredError){}
+                        }
+                        boolean updated=saved;
+                        String response=result.toString();
+                        activity.runOnUiThread(()->{
+                            queue--;
+                            if(!closed)publish(response);
+                            if(updated&&!activity.isDestroyed())changed.run();
+                        });
+                    });
+                }
+            });
+            view.postWebMessage(new WebMessage("sxxy:1",new WebMessagePort[]{pair[1]}),
+                    Uri.parse(SubjectWebPolicy.ORIGIN));
+        }
+
         void release(WebView web) {
             if (closed) return;
             closed = true;
+            if(port!=null)port.close();
             status.removeCallbacks(slow);
             dialog.setOnDismissListener(null);
             if (confirmation != null) confirmation.dismiss();
@@ -216,13 +340,13 @@ final class SubjectWeb {
         void problem(String message) {
             if (!live()) return;
             status.removeCallbacks(slow);
-            status.setText(message);
+            failed=true;status.setText(message);
             status.setVisibility(View.VISIBLE);
         }
 
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (request.isForMainFrame() && SubjectWebPolicy.START.equals(request.getUrl().toString()))
-                problem("离线入口加载失败。请点返回，使用原生学科中心。");
+                problem("离线入口加载失败。请点返回，重新打开插件。");
         }
 
         @Override public void onPageFinished(WebView view, String url) {
@@ -232,16 +356,16 @@ final class SubjectWeb {
                 if (!live()) return;
                 status.removeCallbacks(slow);
                 if ("true".equals(result)) {
-                    ready = true;
-                    status.setVisibility(View.GONE);
+                    failed=false;ready=true;channel(view);badge();measure("cold");
+                    status.postDelayed(()->{if(live()&&ready&&!failed)status.setVisibility(View.GONE);},1300L);
                 } else {
-                    problem("网页未能启动。可点右上角的学科中心继续。");
+                    problem("插件启动失败，请返回重新打开。");
                 }
             });
         }
 
         @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-            problem("网页组件已退出。请点返回，重新打开或使用原生学科中心。");
+            problem("网页组件已退出。请返回书库后重新打开。");
             release(view);
             return true;
         }
@@ -252,7 +376,7 @@ final class SubjectWeb {
                     req.isForMainFrame(), req.hasGesture(), req.getMethod());
             if (t == null || vault.subjects.resolve(t.path) == null) return true;
             confirmation = new AlertDialog.Builder(activity).setTitle("用原生阅读器打开")
-                    .setMessage(t.path + "\nPDF 第 " + t.page + " 页\n离开后不保留网页临时状态。")
+                    .setMessage(t.path + "\nPDF 第 " + t.page + " 页\n未提交的内容不会计入进度。")
                     .setNegativeButton("取消", null)
                     .setPositiveButton("打开原书", (ignored, which) -> {
                         if (!live() || vault.subjects.resolve(t.path) == null) return;
@@ -280,7 +404,8 @@ final class SubjectWeb {
             if (closed || file == null || req.isRedirect()) return denied();
             try {
                 String path = file.startsWith("formula/") ? file : directory(subject) + file;
-                InputStream asset = activity.getAssets().open(path);
+                InputStream asset = bundle!=null&&!file.startsWith("formula/")?
+                        bundle.stream(file):activity.getAssets().open(path);
                 if (!req.isForMainFrame())
                     return response(file.endsWith(".woff2") ? "font/woff2" :
                             file.endsWith(".js") ? "application/javascript" : "text/css", asset);
@@ -289,13 +414,24 @@ final class SubjectWeb {
                     char[] chars = new char[2048];
                     for (int n; (n = reader.read(chars)) != -1;) html.append(chars, 0, n);
                 }
+                int position=html.indexOf("<!--SUBJECT_DATA-->");
+                if(position<0)throw new IOException("插件入口异常");
+                StringBuilder header=new StringBuilder("<span id='sx-host' hidden></span>");
+                String actions;
+                synchronized(store){revision=store.revision(subject);actions=store.pendingActions(subject);}
+                header.append("<script type='application/json' id='sw-pending'>")
+                        .append(actions.replace("<","\\u003c")).append("</script>");
+                if(subject.equals("英语")&&vault.subjects.index.english.weekly!=null)
+                    header.append("<script type='application/json' id='sw-weekly'>")
+                            .append(vault.subjects.index.english.weekly.replace("<","\\u003c")).append("</script>");
+                html.insert(position,header);
                 StudyFiles sources = new StudyFiles(activity.getContentResolver(), tree);
-                SubjectWebData data = new SubjectWebData(sources::read, vault::text, () -> closed);
+                SubjectWebData data = new SubjectWebData((name,limit)->vault.pluginData(name,limit,sources), vault::text, () -> closed).projected(vault.subjects.webParts);
                 return response("text/html", data.page(html.toString(), subject, policy,
                         vault.subjects.groups.get(subject), dark));
             } catch (IOException | RuntimeException e) {
                 if (!closed && req.isForMainFrame()) return response("text/plain", new ByteArrayInputStream(
-                        "离线资料读取失败，请核对目录授权、同步情况和资料格式，或返回原生学科中心。".getBytes(StandardCharsets.UTF_8)));
+                        "离线资料读取失败，请核对目录授权、同步情况和资料格式，或返回书库。".getBytes(StandardCharsets.UTF_8)));
                 return denied();
             }
         }

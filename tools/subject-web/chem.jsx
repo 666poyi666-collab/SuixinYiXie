@@ -1,6 +1,7 @@
 import {render} from 'preact'
 import {useState} from 'preact/hooks'
 import {app,dark,pages} from './host.js'
+import {enabled,records} from './portal.js'
 import {selector} from './selectors.jsx'
 
 function Desk({Chemistry}) {
@@ -14,7 +15,8 @@ const select = pages({
     el.classList.add('wb-root-host')
     render(<Desk Chemistry={Chemistry}/>,el)
   },
-  化学题卡: selector('chem')
+  化学题卡: selector('chem'),
+  ...(enabled?{练习记录:records('化学练习',[['轮次','chem'],['习题','problem'],['题卡','chem-pdf'],['已记录','@logged']],'chem')}:{} )
 },{
   化学学习台:'生物语文/插件源码/src/chem/course.local.json',
   化学题卡:'生物语文/插件源码/src/chem/jumps.local.json'
