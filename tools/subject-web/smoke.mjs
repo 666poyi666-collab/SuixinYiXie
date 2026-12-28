@@ -20,6 +20,8 @@ async function load(id, data=fixtures[id], hosted=false) {
   page.on('popup',()=>errors.push('Unexpected window'))
   page.on('pageerror',error=>errors.push(id+': '+error.stack))
   page.on('console',msg=>{ if(msg.type()==='error'&&!msg.text().includes('sxxy-subject:')) errors.push(id+': '+msg.text()) })
+  let formulaRequests=0
+  page.formulaRequests=()=>formulaRequests
   const session=await context.newCDPSession(page)
   await session.send('Page.enable')
   session.on('Page.frameRequestedNavigation',({url})=>navigations.push(url))
@@ -35,6 +37,7 @@ async function load(id, data=fixtures[id], hosted=false) {
       return route.abort()
     }
     if (formula) {
+      formulaRequests++
       const asset = new URL('../formulas/node_modules/katex/'+file.slice('formula/'.length),import.meta.url)
       return route.fulfill({body:readFileSync(asset),contentType:type})
     }
@@ -151,6 +154,7 @@ const flows={
     await click(p,button(p,'查找学习块或题号'))
     await p.locator('.mq-input input').fill('示例主题')
     await pdf(p,'.mq-hit','3/250000/500000')
+    assert.equal(p.formulaRequests(),0)
     await tab(p,'错题本')
     const filter=p.locator('.ybt-lib-search')
     await filter.fill('不存在')
@@ -161,6 +165,7 @@ const flows={
     await rotate(p,'.sw-modal')
     await shown(p,'测试题面')
     await p.locator('.ybt-modal-body .katex').first().waitFor()
+    assert.ok(p.formulaRequests()>=3)
     await click(p,'.sw-modal summary')
     await shown(p,'测试解析')
     await click(p,'.sw-close')

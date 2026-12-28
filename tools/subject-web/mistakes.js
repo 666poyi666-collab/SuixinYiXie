@@ -2,7 +2,25 @@ import {read,notify,overlay} from './host.js'
 import {enabled,button,openReview} from './portal.js'
 import {MistakeView} from './ybt-mistakes/main.js'
 
+// Load the offline typesetter only when the mistake notebook needs it.
+let loading
+function formulas(){
+  if(loading)return loading
+  const file=path=>new Promise((resolve,reject)=>{
+    const tag=document.createElement('script')
+    tag.onload=resolve;tag.onerror=reject;tag.src=path
+    document.head.append(tag)
+  })
+  const style=document.createElement('link')
+  style.rel='stylesheet';style.href='formula/dist/katex.min.css'
+  document.head.append(style)
+  loading=file('formula/dist/katex.min.js')
+    .then(()=>file('formula/dist/contrib/auto-render.min.js'))
+    .catch(()=>notify('公式排版暂不可用，保留原文'))
+  return loading
+}
 export function mount(el) {
+  formulas()
   const rows=read('cards')
   const panel=new MistakeView(rows)
   const main=document.createElement('main')
@@ -28,7 +46,8 @@ export function showCard(content,body,text,card) {
   content.append(body)
   overlay(content)
   // Only typeset text nodes in the open card. Never feed Markdown into innerHTML.
-  if (text.length < 24000 && typeof window.renderMathInElement === 'function') {
+  if(text.length<24000)formulas().then(()=>{
+    if(!body.isConnected||typeof window.renderMathInElement!=='function')return
     try {
       window.renderMathInElement(body,{
         delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},
@@ -37,5 +56,5 @@ export function showCard(content,body,text,card) {
         errorCallback:()=>{}
       })
     } catch { /* Unsupported input stays readable as plain text. */ }
-  }
+  })
 }

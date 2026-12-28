@@ -132,9 +132,6 @@ try {
     if (id === 'math') {
       // Reuse the existing prepareOfflineMath output. No second copy or network fallback.
       html = html.replace("img-src 'none'", "font-src 'self'; img-src 'none'")
-        .replace('</head>', '<link rel="stylesheet" href="formula/dist/katex.min.css">\n</head>')
-        .replace('<!--SUBJECT_DATA-->', '<script defer src="formula/dist/katex.min.js"></script>\n' +
-          '<script defer src="formula/dist/contrib/auto-render.min.js"></script>\n<!--SUBJECT_DATA-->')
     }
     write(out,'index.html',html)
     console.log(id + ' · ' + inputs.length + ' modules · ' + sheets.length + ' original styles · ' + sha(code).slice(0,16))

@@ -59,6 +59,43 @@ final class VaultIndex {
             }catch(Exception invalid){/* Missing, large, incomplete and ambiguous files remain visible. */}
         }
     }
+    // Only immutable, bounded snapshots of already scanned math cards are retained.
+    // StudyStore still reads the authoritative file on open and again on submission.
+    private final Map<String,byte[]> cardBytes=new HashMap<>();
+    private int remainingCards=6*1024*1024;
+    String cardText(String path,int limit)throws IOException{
+        byte[] data=cardBytes.get(path);
+        if(data==null)return text(path,limit);
+        if(data.length>limit)throw new IOException("错题超过载入上限");
+        return new String(data,StandardCharsets.UTF_8);
+    }
+    static byte[] cardSnapshot(InputStream input,int max)throws IOException{
+        byte[] part=new byte[8192];
+        ByteArrayOutputStream body=new ByteArrayOutputStream();
+        for(int n;(n=input.read(part,0,Math.min(part.length,max-body.size()+1)))!=-1;){
+            if(n>max-body.size())return null;
+            body.write(part,0,n);
+        }
+        return body.toByteArray();
+    }
+    private StudyNote noteHeader(String path,InputStream in)throws IOException{
+        String label=path.substring(path.lastIndexOf('/')+1,path.length()-3);
+        long length=lengths.getOrDefault(path,-1L);
+        if(path.startsWith("数学/错题/cards/")&&length>0&&length<=Math.min(remainingCards,StudyJson.MAX_NOTE)){
+            byte[] data=cardSnapshot(in,(int)length);
+            if(data!=null&&data.length==length){
+                String raw=new String(data,StandardCharsets.UTF_8);
+                remainingCards-=data.length;
+                cardBytes.put(path,data);
+                subjects.versions.put(path,StudyJson.hash(raw));
+                return new StudyNote(raw.substring(0,Math.min(2048,raw.length())),label,true);
+            }
+            throw new IOException("错题正在同步");
+        }
+        InputStreamReader reader=new InputStreamReader(in,StandardCharsets.UTF_8);
+        char[] head=new char[2048];int n=reader.read(head);
+        return n<=0?null:new StudyNote(new String(head,0,n),label,true);
+    }
     private final Map<String,Uri> inputs=new HashMap<>();
     private final Map<String,String> pluginCache=new HashMap<>();
     private final Map<String,Integer> pluginSizes=new HashMap<>();
@@ -113,11 +150,7 @@ final class VaultIndex {
             StudyNote header=null;
             if(path.startsWith("数学/错题/")) {
                 try(InputStream in=resolver.openInputStream(inputs.get(path))) {
-                    if(in!=null) {
-                        InputStreamReader reader=new InputStreamReader(in,StandardCharsets.UTF_8);
-                        char[] head=new char[2048]; int n=reader.read(head);
-                        if(n>0)header=new StudyNote(new String(head,0,n),path.substring(path.lastIndexOf('/')+1,path.length()-3),true);
-                    }
+                    if(in!=null)header=noteHeader(path,in);
                 } catch(IOException|SecurityException ignored) { /* Keep the filename for offline entries. */ }
             }
             subjects.noteEntry(path,header);
@@ -175,7 +208,8 @@ final class VaultIndex {
                     backupUris.put(key,DocumentsContract.buildDocumentUriUsingTree(tree,id));
                     lengths.put(key,cursor.getLong(4));versions.put(key,id+"|"+cursor.getLong(3)+"|"+cursor.getLong(4));
                 } else if(SubjectCatalog.INPUTS.contains(prefix+name)||SubjectCatalog.note(prefix+name)) {
-                    inputs.put(prefix+name,DocumentsContract.buildDocumentUriUsingTree(tree,id));
+                    inputs.put(key,DocumentsContract.buildDocumentUriUsingTree(tree,id));
+                    if(key.startsWith("数学/错题/cards/")&&!cursor.isNull(4))lengths.put(key,cursor.getLong(4));
                 } else if(name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
                     result.add(new PdfEntry(name,id,parent,
                             DocumentsContract.buildDocumentUriUsingTree(tree,id),prefix+name,cursor.getLong(3),cursor.isNull(4)?-1:cursor.getLong(4)));

@@ -94,7 +94,7 @@ final class SubjectWeb {
         Client old=cached.get(subject);
         if(old!=null){
             if(old.vault==vault&&old.bundle==bundle&&!old.closed&&old.ready&&!old.failed&&old.dark==Ui.dark&&old.current()){
-                old.web.onResume();old.dialog.show();old.openedAt=start;old.hits++;
+                old.web.onResume();old.dialog.show();old.openedAt=start;old.hits++;old.lastMs=-1;
                 old.publish("{\"event\":\"resume\"}");old.measure("warm");
                 return;
             }
@@ -113,7 +113,8 @@ final class SubjectWeb {
         ui.add(bar,ui.button(R.drawable.ic_back,"返回",dialog::dismiss),42,42);
         int index=Subjects.index(subject);
         ui.add(bar,ui.icon(Subjects.GLYPHS[index],Subjects.color(index),0),20,20);ui.gap(bar,8);
-        ui.add(bar,ui.text(subject,15,Ui.TEXT,true),0,-1);
+        TextView heading=ui.text(subject,15,Ui.TEXT,true);
+        ui.add(bar,heading,0,-1);
         TextView sync=ui.text("",12,Ui.SUB,false);ui.pad(sync,9,0);ui.add(bar,sync,-2,-1);
         ui.add(layout,bar,-1,44);ui.divider(layout,false);
         FrameLayout content=new FrameLayout(activity);ui.add(layout,content,-1,0);
@@ -123,6 +124,8 @@ final class SubjectWeb {
         ui.pad(status,24,12);dialog.setContentView(layout);fitWindow(dialog.getWindow(),layout);
         Client client=new Client(activity,dialog,tree,vault,subject,openPage,status,store,io,changed,sync,bundle);
         client.openedAt=start;
+        heading.setTooltipText("查看插件信息");
+        heading.setOnClickListener(v->client.info());
         try{
             WebView web=spare==null?new WebView(activity):spare;spare=null;
             client.web=web;
@@ -228,6 +231,18 @@ final class SubjectWeb {
         WebMessagePort port;
         long openedAt;
         int queue,hits;
+        long firstMs=-1,lastMs=-1;
+        void info(){
+            if(!live())return;
+            String version=bundle==null?"内置 "+PluginBundle.BUILTIN:"独立更新 "+bundle.revision;
+            String first=firstMs<0?"尚未完成":firstMs+" 毫秒";
+            String last=lastMs<0?"尚未完成":lastMs+" 毫秒";
+            new AlertDialog.Builder(activity).setTitle(subject+"插件")
+                .setMessage("资源版本  "+version+"\n本页首次打开  "+first+
+                    (hits==0?"":"\n最近再次打开  "+last)+
+                    "\n\n从点选科目到网页可绘制。整库扫描与同步等待另计。")
+                .setPositiveButton("知道了",null).show();
+        }
         volatile String revision="";
         boolean current(){return revision.equals(store.revision(subject));}
         final StudyStore store;
@@ -270,8 +285,9 @@ final class SubjectWeb {
                 @Override public void onComplete(long id){
                     if(!live()||started!=openedAt)return;
                     if(!failed)status.setVisibility(View.GONE);
-                    android.util.Log.i("SxPlugin",SubjectWebPolicy.code(subject)+" "+mode+" "+
-                            (android.os.SystemClock.elapsedRealtime()-started)+" ms");
+                    lastMs=android.os.SystemClock.elapsedRealtime()-started;
+                    if(mode.equals("cold"))firstMs=lastMs;
+                    android.util.Log.i("SxPlugin",SubjectWebPolicy.code(subject)+" "+mode+" "+lastMs+" ms");
                 }
             });
         }
@@ -426,7 +442,7 @@ final class SubjectWeb {
                             .append(vault.subjects.index.english.weekly.replace("<","\\u003c")).append("</script>");
                 html.insert(position,header);
                 StudyFiles sources = new StudyFiles(activity.getContentResolver(), tree);
-                SubjectWebData data = new SubjectWebData((name,limit)->vault.pluginData(name,limit,sources), vault::text, () -> closed).projected(vault.subjects.webParts);
+                SubjectWebData data = new SubjectWebData((name,limit)->vault.pluginData(name,limit,sources), vault::cardText, () -> closed).projected(vault.subjects.webParts);
                 return response("text/html", data.page(html.toString(), subject, policy,
                         vault.subjects.groups.get(subject), dark));
             } catch (IOException | RuntimeException e) {

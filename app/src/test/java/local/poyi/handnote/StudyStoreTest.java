@@ -73,6 +73,15 @@ public class StudyStoreTest {
     StudyCard math()throws IOException { return card("数学","错题",""); }
     @Before public void setup(){ io.data.put(PATH,NOTE); load(); }
 
+    @Test public void mathCardCacheIsBoundedAndChangesAreRejected()throws Exception{
+        byte[] data=NOTE.getBytes(StandardCharsets.UTF_8);
+        assertArrayEquals(data,VaultIndex.cardSnapshot(new ByteArrayInputStream(data),data.length));
+        assertNull(VaultIndex.cardSnapshot(new ByteArrayInputStream(data),data.length-1));
+        c.versions.put(PATH,hash(NOTE));
+        io.data.put(PATH,NOTE+" changed");
+        assertThrows(IOException.class,this::math);
+        assertEquals(0,io.writes);
+    }
     @Test public void webActionsAreScopedAndCannotReplay()throws Exception{
         StudyPortal math=new StudyPortal("数学",c,store);
         StudyPortal en=new StudyPortal("英语",c,store);
