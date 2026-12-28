@@ -1,5 +1,5 @@
 import {read,notify,openPdf,dark,pages} from './host.js'
-import {enabled,records} from './portal.js'
+import './portal.js'
 import {YGUI,YGMemory} from './yigou-words/main.js'
 
 function reading() {
@@ -52,4 +52,4 @@ pages({忆构词族(el){
   const ui=new YGUI.App({root:el,library,state,plan,theme:dark?'dark':'light',
     host:{reading:reading(),disableAutoSpeak:true}})
   ui.init()
-},...(enabled?{阅读答题:records('阅读答题',[['题组','paper'],['词汇','reading'],['已记录','@logged']],'paper'),复习记录:records('英语复习',[['到期','@due'],['专项预习','weekly'],['单词','word'],['词族','family'],['阅读词汇','reading'],['已记录','@logged']],'@due')}:{} )})
+}})

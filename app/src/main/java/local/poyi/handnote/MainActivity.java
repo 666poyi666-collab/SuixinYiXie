@@ -19,6 +19,8 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     private Previews previews;
     private LibraryScreen library;
     private ReaderScreen reader;
+    private JumpPanel jumpPanel;
+    private String pendingJump;
     private ReaderSession session;
     private FrameLayout root;
     private ProgressBar progress;
@@ -61,7 +63,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     private SyncCenter syncPanel;
     private SettingsPanel options;
     private Dialog picker;
-    private String pendingPlugin;
+    private String pendingPlugin,pendingEntry;
     private boolean foreground;
     private String vaultName="";
     private ShelfWatch watch;
@@ -177,6 +179,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         library=new LibraryScreen(ui,model,prefs,previews,this);
         updater.attach(library);
         reader=session.attach(ui,previews);
+        if(jumpPanel!=null)jumpPanel.attach(reader.paper());
         root.addView(library.root,new FrameLayout.LayoutParams(-1,-1));
         root.addView(reader.root,new FrameLayout.LayoutParams(-1,-1));
         options=new SettingsPanel(ui,this,prefs,previews);
@@ -288,9 +291,9 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
                     refreshSync();
                     root.postDelayed(plugins::prime,600);
                     if(pendingSubjects && !session.active() && !isFinishing()) {
-                        String desired=pendingPlugin;
+                        String desired=pendingPlugin,entry=pendingEntry;pendingEntry=null;
                         pendingSubjects=false;pendingPlugin=null;
-                        if(desired==null)subjects();else showPlugin(desired);
+                        if(desired==null)subjects();else showPlugin(desired,entry);
                     }
                 });
             } catch(Exception e) {
@@ -309,13 +312,17 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         progress.setVisibility(View.VISIBLE); session.open(entry,tree);
     }
     @Override public void error(String message) {
+        pendingJump=null;
         progress.setVisibility(View.GONE);
         new AlertDialog.Builder(this).setTitle(R.string.app_name).setMessage(message).setPositiveButton("知道了",null).show();
     }
     @Override public void opened() {
         progress.setVisibility(View.GONE); switchScreen(true);refreshSync();
+        if(pendingJump!=null){String requested=pendingJump;pendingJump=null;openJump(requested);}
+        readerPage();
     }
     @Override public void library() {
+        closeJump();
         previews.clearQueue();refreshSync();
         String id=prefs.getString("lastId","");
         model.times.put(id,prefs.getLong("at:"+id,1L));
@@ -326,19 +333,27 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         plugins.trim();library.rememberScroll();
         prefs.edit().putInt("studioTheme",choice).apply();build();
     }
-    private void showPlugin(String subject){
+    private void showPlugin(String subject,String entry){
         if(session.loading()||session.writing()||isFinishing()||isDestroyed()||plugins.active())return;
-        if(scanning){pendingSubjects=true;pendingPlugin=subject;return;}
+        if(scanning){pendingSubjects=true;pendingPlugin=subject;pendingEntry=entry;return;}
         if(vault==null){choose();return;}
         library.hideKeyboard();
-        plugins.show(tree,vault,lessons,updates,subject,this::selectStudy,this::pluginSaved,this::leftPlugin);
+        plugins.show(tree,vault,lessons,updates,subject,entry,session.path(),session.physicalPage(),session.pageCount(),
+                (item,withPanel)->{
+                    if(withPanel&&!session.active())pendingJump=subject;
+                    selectStudy(item);
+                },this::pluginSaved,this::leftPlugin,()->{
+                    if(!session.active()&&!scanning){
+                        pendingSubjects=true;pendingPlugin=subject;pendingEntry=entry;
+                        reload();
+                    }
+                });
         checkStudies();
     }
-    @Override public void subject(String subject){showPlugin(subject);}
     private void showPicker(){
         if(picker!=null&&picker.isShowing())return;
         plugins.prime();refreshBundles();checkStudies();
-        Dialog shown=PluginPicker.show(this,vault.subjects,this::showPlugin);
+        Dialog shown=PluginPicker.show(this,this::showPlugin);
         picker=shown;
         shown.setOnDismissListener(ignored->{if(picker==shown)picker=null;if(!isDestroyed())watch.soon();});
     }
@@ -430,8 +445,25 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         if(session.loading() || session.writing()) return;
         if(vault==null) { choose(); return; }
         library.hideKeyboard();
-        String current=session.active()?vault.subjects.subject(session.path()):"";
-        if(current.isEmpty())showPicker();else showPlugin(current);
+        if(!session.active()){showPicker();return;}
+        if(jumpPanel==null)openJump(vault.subjects.subject(session.path()));
+        else if(jumpPanel.folded())jumpPanel.fold(false);
+        else closeJump();
+    }
+    private void openJump(String subject){
+        if(!session.active()||jumpPanel!=null)return;
+        jumpPanel=new JumpPanel(new Ui(this),reader.paper(),plugins,tree,vault,session,
+                this::selectStudy,this::closeJump,subject);
+    }
+    private void closeJump(){
+        pendingJump=null;
+        if(jumpPanel!=null){jumpPanel.close();jumpPanel=null;}
+    }
+    @Override public void readerPage(){
+        if(jumpPanel!=null)jumpPanel.pageChanged();
+    }
+    @Override public void penStarted(){
+        if(jumpPanel!=null&&!jumpPanel.folded())jumpPanel.fold(true);
     }
     private void selectStudy(SubjectCatalog.Item item) {
         if(session.loading()||session.writing()||vault==null) return;
@@ -446,6 +478,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     private void back() {
         if(syncPanel.visible()){syncPanel.hide();return;}
         if(options.visible()){options.hide();return;}
+        if(jumpPanel!=null){closeJump();return;}
         if(session.active()) session.back();
         else if(!session.loading()&&!library.up()) finish();
     }
@@ -473,6 +506,6 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         checkHandler.removeCallbacks(studyTick);watch.close();
         updater.close();
         if(monitor!=null)monitor.close();
-        plugins.destroy();scanner.shutdown(); previews.close(); session.close(); super.onDestroy();
+        closeJump();plugins.destroy();scanner.shutdown(); previews.close(); session.close(); super.onDestroy();
     }
 }

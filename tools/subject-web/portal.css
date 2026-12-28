@@ -4,9 +4,6 @@ body.sw-zh:not(.theme-dark){--sp-accent:#98472d;--sp-tint:#faece3}
 body.sw-bio:not(.theme-dark){--sp-accent:#14745b;--sp-tint:#e1f4ec}
 body.sw-en:not(.theme-dark){--sp-accent:#106960;--sp-tint:#e5f5f2}
 body.sw-chem:not(.theme-dark){--sp-accent:#9f510e;--sp-tint:#fff0d9}
-#modes{overflow:auto;justify-content:safe center;scrollbar-width:none;gap:3px;background:var(--sp-paper);padding:4px 12px}
-#modes button{font-size:14px;min-height:38px;white-space:nowrap;padding:5px 14px}
-#modes button[aria-pressed=true]{background:var(--sp-tint);color:var(--sp-accent);font-weight:650}
 .sp-shell,.sp-editor,.sp-actions,.sp-row,.sp-btn,.sp-entry,.sp-search{box-sizing:border-box;font:14px/1.55 system-ui,sans-serif;color:var(--sp-ink)}
 .sp-shell{display:grid;grid-template-columns:clamp(245px,29vw,355px) 1fr;height:100%;background:var(--sp-paper)}
 .sp-list{min-height:0;display:flex;flex-direction:column;padding:16px;background:var(--sp-soft);border-right:1px solid var(--sp-rule)}

@@ -57,13 +57,44 @@ export function transform(s) {
     .replace('切换分册可编辑','切换分册可查看')
     .replace('勾选未学篇目，安排到${dayLabel}。已学篇目可直接预览。','可预览本册篇目。排期请在对应科目的练习页处理。')
     .replace('勾选新篇，或使用「补至」自动挑选。','当天没有已安排的新篇。'))
-  // PDF cards. No desktop PDF viewer, custom protocols, synthetic clicks or crop overlays.
-  chem('math-panel.tsx', t => t([2,2],[4,4],"import {read as input, memory} from '../../host.js'","const raw = input('math')",[6])
+  // Keep desktop search, page lookup, duplicate/continuation targets and pager.
+  // No floating-window drag handlers or optimistic page changes before confirmation.
+  const originalPanel=s['src/chem/math-panel.tsx'].split('\n')
+  chem('math-panel.tsx', t=>t([2,2],[4,4],
+    "import {read as input, memory,actualPage} from '../../host.js'",
+    "import {Pager,usePages} from './pager.tsx'","const raw = input('math')",
+    [6,28],[75,115],
+    'useLayoutEffect(()=>{',
+    ' if(!reader || !local.length)return;',
+    ' const match=local.find(h=>h.row===row&&h.key===key&&h.alias===alias)||local[0];',
+    ' select(match,false);',
+    '},[reader?.path,reader?.p]);',
+    [116,122],[125,127],'    }).finally(()=>{if(serial.current===request)wait(false)});',
+    [130,154],[164,178],[197,200],[206,209],
+    [222,247],
+    '        {icon("search","查找学习块或题号",catalog)}</div>',
+    [248,269],[271,279],'      {reader&&<Pager page={reader} turn={turn}/>}',[281,286],[288,289])
     .replaceAll('localStorage','memory')
-    .replace('open(q,q)','open(q)')
-    .replace(/^\s*\{target\?\.clip&&<button.*$/m, '')
-    .replace('open(r,r)','open(r)')
-    .replace(/,masked\?\.clip\?root=>questionOnly\(root,masked,shelf\):undefined/,''))
+    .replace('else fold(!mini)','else menu(false)')
+    .replace('page,latest,sync','page,latest')
+    .replace('open(q,q)','open(q)').replace('open(r,r)','open(r)')
+    .replace('!sibling(1))}</div>', '!sibling(1))}')
+    .replace('<div class="mq-input">','<div class="mq-input">{icon("left","返回题目",catalog)}')
+    .replace('<div class="mq-page-head">','<div class="mq-page-head">{icon("left","返回题目",catalog)}'))
+  // Both selectors share the original pager without importing mathematics data.
+  // Reader state changes on resume only. No timer runs behind the PDF.
+  s['src/chem/pager.tsx'] = [
+    "import {useEffect,useRef,useState} from 'preact/hooks'",
+    "import {actualPage} from '../../host.js'",
+    ...originalPanel.slice(18,28),
+    'export function usePages(){',
+    ' const [page,show]=useState(actualPage),latest=useRef(page);',
+    ' useEffect(()=>{const update=()=>{latest.current=actualPage();show(latest.current)};',
+    ' window.addEventListener("sx-page",update);return ()=>window.removeEventListener("sx-page",update)},[]);',
+    ' return {page,latest}',
+    '}',
+    ...originalPanel.slice(54,73)
+  ].join('\n')
   chem('math-model.ts',t=>t([1,81]))
   chem('jump-model.ts', t=>t([1]).replace("return r.course+' · 第'+r.no+'轮'", "return r.no?r.course+' · 第'+r.no+'轮':r.course"))
   chem('jump.tsx', t => t([3,3],[5,5],[7,7],
@@ -72,28 +103,28 @@ export function transform(s) {
     "let segments = new Map(); try { segments=new Map(read('course',null)?.lessons.flatMap(l=>l.rounds.map(r=>[r.id,r.segments||[]]))) } catch {}",
     [15,25],
     "function preview(app,t){ showText(t.t,t.text || '当前资料没有可用的题面或原书定位。') }",
-    [50,54],"const isBio=state.subject==='bio';",[59,190],'</header>',[201,215],
-    '{!shown.length&&<p class="cq-muted">本轮没有这一类题卡，可切换讲义或做题。</p>}',[216,247])
+    [50,54],"const isBio=state.subject==='bio';",[59,95],
+    'useEffect(()=>{',
+    ' if(!page||!state.visible)return;',
+    ' const matches=t=>t?.path===page.path&&(t.p===page.p||(t.span&&t.p+1===page.p));',
+    ' if(matches(marked))return;',
+    ' for(const h of [r,...book.rows.filter(h=>h.id!==r.id)])for(const p of [phase,phase==="do"?"learn":"do"]){',
+    '  const i=h[p].findIndex(matches);if(i<0)continue;',
+    '  reset();expand(more(h[p][i]));update({id:h.id,phase:p,last:{...value.last,[h.id+"-"+p]:i}});return',
+    ' }',
+    '},[page?.path,page?.p]);',
+    [109,119],[130,140],[155,158],[160,168],[170,184],
+    [189,190],'</header>',[201,215],
+    '{!shown.length&&<p class="cq-muted">本轮没有这一类题卡，可切换讲义或做题。</p>}',[216,244],[246,247]).replace('{badge}<button','<button').replace('else if(!value.small)mini()','else reset()')
     .replace('function Selector({', 'export function Selector({book,')
+    .replace('validBiologyPdf(page.path)', 'books.includes(page.path)')
+    .replace('page,sync,latest','page,latest')
     .replace('>第{h.no}轮</button>', ">{h.no?'第'+h.no+'轮':h.topic}</button>")
     .replace('const p=mode||phase;', "const p=mode||(ch[phase].length?phase:phase==='do'?'learn':'do');")
     .replace("book.names[r.stage]+' · '+r.lesson", "[book.names[r.stage],r.lesson].filter(Boolean).join(' · ')")
     .replace('{r.stage} · {book.names[r.stage]}', "{[r.stage,book.names[r.stage]].filter(Boolean).join(' · ')}")
     .replace('{h.stage}　{book.names[h.stage]}', "{[h.stage,book.names[h.stage]].filter(Boolean).join('　')}")
     .replace('entry(r.id).round.segments', '(segments.get(r.id)||[])'))
-  // The pager module does not evaluate the math shelf when opening biology or chemistry.
-  const math = s['src/chem/math-panel.tsx']
-  const pagerStart = math.indexOf('export type PageInfo')
-  const pagerEnd = math.indexOf('const shortBook=')
-  if (pagerStart < 0 || pagerEnd <= pagerStart) throw Error('Pager source changed')
-  s['src/chem/pager.tsx'] = "import {useRef,useState} from 'preact/hooks'\n" +
-    math.slice(pagerStart,math.indexOf('  useEffect(()=>{',pagerStart))
-      .replace(/function actualPage[\s\S]*?export function usePages/, 'function actualPage(){return undefined}\nexport function usePages') +
-    "  return {page,sync,latest}\n}\nexport function Pager(){return null}\n"
-  // The desktop selector cannot poll a live PDF here. Retain only local selection state.
-  s['src/chem/math-panel.tsx'] = math.slice(0,pagerStart) +
-      "import {Pager,usePages} from './pager.tsx'\nfunction actualPage(){return undefined}\n" + math.slice(pagerEnd)
-
   chem('course.ts', t => t(host,"const raw = read('course')",[2])
     .replace("entries.get('x0-1')!", "entries.get('x0-1')??entries.values().next().value"))
   chem('exercises.ts', t => t([4,16],'   const inline = undefined;', [18,18],[20])
@@ -253,23 +284,66 @@ export function transform(s) {
     .replaceAll(/(region|this\.root)\.innerHTML = ([^\n]+);/g,'safeMarkup($1, $2);')
     .replace('题面在新标签页打开。按题号顺序填字母，不确定的位置可以填 ?。草稿只存在本地。','点题号打开原书，填好答案后点提交。')
     .replaceAll('稍后再看','下一项'))
-  // Lift the original parser, filtered list, sorting, badges and detail header.
-  // The card body is rendered with textContent. No ink, vault, mutation or plugin classes.
-  edit('ybt-mistakes/main.js', t => t("import {showCard} from '../mistakes.js'",
-    [12,140],[171,207],[272,299],[332,341],[379,383],[409,449],[464,468],[481,503],
-    [519,536],[633,790],[792,792],[805,824], 'class CardStore {',[1006,1018],'}',
-    'export class MistakeView { constructor(rows){',
-    'this.store = new CardStore(); this.store.cards=rows.map(([path,text])=>parseCard(text,{path,basename:path.split("/").pop().slice(0,-3)}));',
-    'this.library={q:"",section:"",topic:"",status:"",sort:"urgency"};',
-    '}',
-    [2646,2671],[4600,4649],[4653,4655],[4657,4731],[4932,4938],[4940,4982],
-    'box.appendChild(this.emptyState("没有可浏览的错题","请核对数学错题目录并重新扫描。"));',
-    [4987,5022],[5039,5095],[5098,5098],[5306,5334],
+  // The reviewed Obsidian view supplies the UI, including Today, filters,
+  // review controls and the answer drawer. Storage stays in the Android bridge.
+  edit('ybt-mistakes/main.js', t=>t(
+    "import {notify,overlay} from '../host.js'",
+    "import {enabled} from '../portal.js'",
+    "import {renderMarkdown} from '../math-text.js'",
+    [12,140],[144,154],[171,314],[332,341],[379,383],[409,449],[464,468],[481,508],
+    [519,565],[633,790],[792,792],[805,824],
+    [831,925],[1110,1117],[1131,1166],
+    'export {parseNote}',
+    'export class NotesStore {',[6033,6035],[6109,6139],'}',
+    [6173,6462],
+    'if(state.saving||!enabled)return;state.saving=true;',
+    'try{await options.onGrade(state.index,score)}catch(e){notify(e.message);return}finally{state.saving=false}',
+    [6463,6463],[6465,6479],[6480,6484],
+    'export class NotesView { constructor(){',[6517,6525],'}',
+    [6573,6613],[6616,6675],
+    'main.appendChild(this.emptyState("还没有数学笔记","请核对数学笔记的同步。"));',
+    [6677,6745],'main.appendChild(this.emptyState("还没有板书","板书整理后会出现在这里。"));',
+    [6747,6774],'main.appendChild(this.emptyState("还没有记忆卡","请核对笔记中的记忆卡。"));',
+    [6776,6807],[6809,6831],[6833,6838],[6841,6859],[6862,6883],
+    'host.appendChild(this.emptyState("板书还没整理",note.boardError));',
+    [6885,6889],'}',[6982,6988],'host.appendChild(this.emptyState("还没有自己的总结",""));',
+    [6990,6998],'host.appendChild(this.emptyState("还没有记忆卡",""));',
+    [7000,7019],[7021,7048],'}',
+    'export {S,button,h,parseCard,parseMark,normalizeMath}',
+    'export class CardStore {',[1006,1078],'}',
+    'export class MarksStore {',[1213,1242],'}',
+    'export class MistakeView { constructor(){this.plugin={settings:{...DEFAULT_SETTINGS}};',
+    [2190,2244],'}',
+    [2359,2361],'this.cleanupBatchUi();clearTimeout(this._librarySearchTimer);this.timerEl=null;',
+    [2362,2368],[2375,2423],[2425,2434],
+    'const inboxCount=this.inbox.length;',
+    [2437,2476],[2481,2506],[2508,2691],[2725,2728],
+    [2967,3251],[3257,3472],
+    [3672,3692],[3699,3717],[3723,3743],[3749,3749],[3752,3762],[3764,3802],
+    [3804,3813],'resizeDrawer.textContent="↖";',[3815,3859],
+    'const pad=await this.padFor(card,main);if(main!==this.mainEl)return;',
+    'if(pad?.canRate)this.addReviewGrading(card,sheet,revealWrap);',
+    [3862,3876],[3878,3879],'if(pad?.bar)actions.prepend(pad.bar);',
+    [3882,3882],'if(pad?.el)work.appendChild(pad.el);',[3889,3890],[3892,3892],[3894,3896],
+    [3949,3961],[3963,3965],[3967,3979],
+    [4171,4171],[4174,4199],[4201,4201],[4203,4791],[4795,4902],
+    'await renderMarkdown(null,markdown,holder);',[4913,5098],
+    [5102,5235],[5243,5247],[5289,5334],
     'const modal={contentEl:h("div","ybt-modal")};',[5337,5355],
-    'showCard(modal.contentEl,body,bodyMd,card);','}','}')
+    'renderMarkdown(null,bodyMd,body);modal.contentEl.appendChild(body);',
+    [5360,5361],'modal.contentEl.closest(".sw-shade")?.remove();',[5363,5364],
+    'modal.contentEl.appendChild(actions);overlay(modal.contentEl);}',
+    [5464,5464],'const files=this.inbox;',[5468,5472],[5474,5477],
+    'const text=file.text;',[5485,5507],'"请在电脑整理错题候选。"', [5511,5578],[5590,5590],[5592,5631],'}')
     .replaceAll('.empty()', '.replaceChildren()')
-    .replaceAll(/this\.(exitLibrarySelectMode|syncLibrarySelectModeUI)\(\);/g,'')
-    .replaceAll(/if \(this\.librarySelectMode\) this\.toggleLibrarySelection\(card\.path, row\);\s*else /g,'')
+    .replaceAll('.addClass(','.classList.add(')
+    .replaceAll('const saved = await this.store.appendReview(', 'await this.store.appendReview(')
+    .replace('忘了、模糊、会了各点一次，记录会写回本地。','按实际回忆情况选一档。')
+    .replace('先遮住结论，说出四条定值和点差法，再点开对照。','先遮住结论，回忆后再点开对照。')
+    .replaceAll('new Notice(', 'notify(')
     .replaceAll('const out = {};','const out = Object.create(null);')
-    .replace('Object.assign({}, fm,','Object.assign(Object.create(null), fm,'))
+    .replaceAll('Object.assign({}, fm,','Object.assign(Object.create(null), fm,')
+    .replace('if (!done) {','if (enabled&&!done) {')
+    .replace('前两档还会问一下订正没有。','前两档可记录订正情况。')
+    .replace('错题候选确认后入库；ChatGPT 标记只读展示，不进入错题本。','在电脑确认错题候选后入库。'))
 }

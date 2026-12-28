@@ -14,6 +14,8 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         void subjects(); void opened(); void library(); void error(String message);
         default void sync(){}
         default void updateStatus(){}
+        default void readerPage(){}
+        default void penStarted(){}
         default void persisted(Uri tree,String path,int page,String revision){}
     }
     public void sync(){ if(!writing())host.sync(); }
@@ -86,6 +88,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
     boolean writing(){return inkView.writing();}
     String path(){return doc==null?"":doc.entry.path;}
     int physicalPage(){return currentPage+1;}
+    int pageCount(){return doc==null?0:doc.count;}
     private Sheet selected(){return doc==null?null:doc.sheets.get(currentPage);}
     @Override public void subjects(){inkView.stopMotion();host.subjects();}
     void open(PdfEntry entry,Uri tree) {
@@ -174,6 +177,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
     }
     @Override public void onPenPage(int index){
         if(doc==null)return;
+        host.penStarted();
         onSaved=null;
         if(opening){generation++;opening=false;}
         focus(index);
@@ -183,7 +187,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
             Sheet old=selected();
             if(old!=null&&old.dirty)enqueue(old);
             currentPage=index;
-            screen.render(doc.entry,index,doc.count);
+            screen.render(doc.entry,index,doc.count);host.readerPage();
             ui.removeCallbacks(persistPage);ui.postDelayed(persistPage,300);
         }
         refresh();

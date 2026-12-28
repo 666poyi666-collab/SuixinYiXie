@@ -20,6 +20,8 @@ final class SubjectWebData {
     private final Read read, scannedCard;
     private final BooleanSupplier closed;
     private int size;
+    private String entry="";
+    SubjectWebData entry(String name){entry=name;return this;}
     private Map<String,String> projected=Collections.emptyMap();
     SubjectWebData projected(Map<String,String> parts){projected=parts;return this;}
 
@@ -70,25 +72,49 @@ final class SubjectWebData {
         put(key, result.toString());
     }
 
-    private void cards(Iterable<Item> items) throws IOException {
-        List<String[]> rows = new ArrayList<>();
+    private void cards(Iterable<Item> items,boolean notes) throws IOException {
+        Map<String,List<String[]>> groups = new LinkedHashMap<>();
+        if(notes)groups.put("notes",new ArrayList<>());
+        else for(String key:new String[]{"cards","marks","inbox"})groups.put(key,new ArrayList<>());
         int remaining = 6 * MB;
         boolean incomplete = false;
         Set<String> seen = new HashSet<>();
         for (Item item : items) {
             String path = item.path;
-            if (!"数学".equals(item.subject) || !"错题".equals(item.kind) ||
-                    !SubjectWebPolicy.card(path) || !seen.add(path)) continue;
+            if (!"数学".equals(item.subject)) continue;
+            String group=SubjectWebPolicy.mathGroup(item.kind,path);
+            if(!groups.containsKey(group)||!seen.add(path))continue;
             if (closed.getAsBoolean()) throw new InterruptedIOException();
-            if (rows.size() == 1500 || remaining <= 0) { incomplete = true; break; }
+            if (seen.size() > 1500 || remaining <= 0) { incomplete = true; break; }
             try {
                 String text = scannedCard.get(path, Math.min(StudyJson.MAX_NOTE, remaining));
                 remaining -= text.getBytes(StandardCharsets.UTF_8).length;
-                rows.add(new String[]{path, text});
+                groups.get(group).add(new String[]{path, text});
             } catch (IOException | RuntimeException e) { incomplete = true; }
         }
-        put("cards", JSON.toJson(rows));
+        for(String key:groups.keySet())put(key,JSON.toJson(groups.get(key)));
         if (incomplete) put("cards-error", "true");
+    }
+
+    // Reader overlays only need page indexes. No reviews, drafts or submission port.
+    InputStream jump(String html,String subject,SubjectWebPolicy policy,boolean dark) throws IOException {
+        int split=html.indexOf(MARKER);
+        if(split<0||split!=html.lastIndexOf(MARKER))throw new IOException("题卡入口不完整");
+        append(html.substring(0,split));
+        put("books",JSON.toJson(policy.books));
+        put("dark",Boolean.toString(dark));
+        put("floating","true");
+        switch(subject){
+            case "数学": optional("math",MATH,5,false);break;
+            case "化学":
+                optional("chem",CHEM,6,false);
+                optional("course",COURSE,6,false);
+                break;
+            case "生物": optional("bio",BIO,6,false);break;
+            default: throw new IOException("无此题卡");
+        }
+        append(html.substring(split+MARKER.length()));
+        return new SequenceInputStream(Collections.enumeration(parts));
     }
 
     InputStream page(String html, String subject, SubjectWebPolicy policy, Iterable<Item> items, boolean dark)
@@ -122,8 +148,11 @@ final class SubjectWebData {
                 optional("readingState", READING, 2, false);
                 break;
             case "数学":
-                optional("math", MATH, 5, false);
-                cards(items);
+                if(entry.isEmpty())optional("math", MATH, 5, false);
+                boolean notes=entry.equals("数学笔记");
+                cards(items,notes);
+                if(notes)optional("noteLog",NOTE_LOG,2,true);
+                else optional("reviews", "数学/错题/.data/reviews.jsonl", 3, true);
                 break;
             case "化学":
                 optional("chem", CHEM, 6, false);
@@ -131,9 +160,12 @@ final class SubjectWebData {
                 optional("log", CHEM_LOG, 4, true);
                 break;
             case "生物":
-                optional("bio", BIO, 6, false);
+                if(entry.equals("生物复习"))break;
+                if(!entry.equals("教材书架")){
+                    optional("bio", BIO, 6, false);
+                    optional("days", ATLAS_DIR + "plan.json", 1, false);
+                }
                 optional("shelf", ATLAS_DIR + "shelf.json", 12, false);
-                optional("days", ATLAS_DIR + "plan.json", 1, false);
                 break;
             default: throw new IOException("无此学科");
         }

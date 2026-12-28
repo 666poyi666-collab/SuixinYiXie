@@ -5,14 +5,33 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.view.*;
 import android.widget.*;
-import java.util.HashSet;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 import static local.poyi.handnote.Ui.*;
 import static local.poyi.handnote.R.drawable.*;
 
 /** One shelf entry. Opening a subject is always a non-mutating operation. */
 final class PluginPicker {
-    static Dialog show(Activity host,SubjectCatalog catalog,Consumer<String> open) {
+    private static final class Entry {
+        final String name,scope;
+        final int icon,color;
+        Entry(String name,String scope,int icon,int color){
+            this.name=name;this.scope=scope;this.icon=icon;this.color=color;
+        }
+    }
+    // The scope only selects the permitted dataset. There is no subject page.
+    private static final Entry[] ENTRIES={
+        new Entry("错题复习","数学",0,0xffbd420d),
+        new Entry("数学笔记","数学",ic_math,0xff3066b4),
+        new Entry("忆构词族","英语",ic_english,0xff167357),
+        new Entry("语文背诵","语文",ic_cn,0xffa74437),
+        new Entry("化学学习台","化学",ic_chem,0xffa65f12),
+        new Entry("生物复习","生物",ic_bio,0xff108062),
+        new Entry("物理讲义","物理",ic_physics,0xff226e98),
+        new Entry("课程安排","生物",ic_clock,0xff555bb2),
+        new Entry("教材书架","生物",ic_books,0xff39788c)
+    };
+
+    static Dialog show(Activity host,BiConsumer<String,String> open) {
         Ui u=new Ui(host);
         Dialog dialog=new Dialog(host);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -21,32 +40,25 @@ final class PluginPicker {
         u.add(bar,u.text("插件",21,TEXT,true),0,-1);
         u.add(bar,u.button(ic_close,"关闭插件",dialog::dismiss),40,40);
         u.add(panel,bar,-1,42);u.gap(panel,10);
-        int columns=u.width>=660?3:2;
+        int columns=u.width>=636?3:u.width>=435?2:1;
         ScrollView scroll=new ScrollView(host);
         LinearLayout grid=u.col();scroll.addView(grid);
         LinearLayout row=null;
-        for(int i=0;i<SubjectCatalog.SUBJECTS.length;i++){
-            String name=SubjectCatalog.SUBJECTS[i];
-            if(i%columns==0){row=u.row();u.add(grid,row,-1,128);}
-            LinearLayout cell=u.col();u.pad(cell,5,5);
-            LinearLayout tile=u.col();u.pad(tile,15,11);
-            int tone=Subjects.color(i);
-            LinearLayout icons=u.row();
-            ImageView mark=u.icon(Subjects.GLYPHS[i],tone,6);
-            mark.setBackground(u.shape(PAPER,10,0));u.add(icons,mark,34,34);
-            u.add(icons,new Space(host),0,1);
-            u.add(icons,u.icon(ic_right,tone,1),16,16);
-            u.add(tile,icons,-1,35);u.gap(tile,7);
-            u.add(tile,u.text(name,17,TEXT,true),-1,25);
-            int due=0;long now=catalog.clock.millis();
-            HashSet<String> seen=new HashSet<>();
-            for(SubjectCatalog.Item item:catalog.groups.get(name))
-                if(item.data.status.due<=now&&item.data.issue.isEmpty()&&seen.add(item.data.key()))due++;
-            String hint=due>0?due+" 项待复习":Subjects.HINTS[i];
-            u.add(tile,u.text(hint,12,due>0?tone:SUB,false),-1,21);
-            u.tap(tile,Subjects.tint(i),15,()->{dialog.dismiss();open.accept(name);});
-            u.press(tile);u.label(tile,"打开"+name+"插件");u.add(cell,tile,-1,-1);
+        for(int i=0;i<ENTRIES.length;i++){
+            Entry entry=ENTRIES[i];
+            if(i%columns==0){row=u.row();u.add(grid,row,-1,72);}
+            LinearLayout cell=u.col();u.pad(cell,4,4);
+            LinearLayout tile=u.row();u.pad(tile,12,0);
+            int tone=dark?blend(entry.color,0xffffffff,.5f):entry.color;
+            View icon=entry.icon==0?u.center("错",18,0xffffffff,true):u.icon(entry.icon,tone,7);
+            icon.setBackground(u.shape(entry.icon==0?entry.color:blend(PAPER,tone,dark?.18f:.11f),10,0));
+            u.add(tile,icon,35,35);u.gap(tile,9);
+            u.add(tile,u.text(entry.name,15,TEXT,true),0,-1);
+            u.add(tile,u.icon(ic_right,FAINT,1),16,16);
+            u.tap(tile,SOFT,13,()->{dialog.dismiss();open.accept(entry.scope,entry.name);});
+            u.press(tile);u.label(tile,"打开"+entry.name);u.add(cell,tile,-1,-1);
             u.add(row,cell,0,-1);
+            if(i==ENTRIES.length-1&&i%columns==0&&columns==2)u.add(row,new Space(host),0,-1);
         }
         u.add(panel,scroll,-1,-2);
         dialog.setContentView(panel);
@@ -57,7 +69,7 @@ final class PluginPicker {
             window.setDimAmount(.27f);
         }
         dialog.show();
-        if(window!=null)window.setLayout(u.d(Math.min(704,u.width-36)),ViewGroup.LayoutParams.WRAP_CONTENT);
+        if(window!=null)window.setLayout(u.d(Math.min(columns==3?648:568,u.width-32)),ViewGroup.LayoutParams.WRAP_CONTENT);
         return dialog;
     }
 }

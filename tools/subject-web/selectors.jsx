@@ -1,12 +1,12 @@
 import {render} from 'preact'
-import {read,app,openPdf,notify} from './host.js'
+import {read,app,openPdf,notify,floating} from './host.js'
 import {readPick} from './src/chem/jump-model.ts'
 
 export const router = {
   cancel(){},
   async jump(target, feedback) {
     const ok = openPdf(target)
-    feedback(ok ? '请在阅读器确认打开' : '原书或页码不可用', !ok)
+    feedback(ok ? (floating?'': '请在阅读器确认打开') : '原书或页码不可用', !ok)
   }
 }
 
@@ -35,6 +35,20 @@ function asBook(subject) {
       times:list(r.times).filter(Array.isArray), relations:list(r.relations).filter(g=>Array.isArray(g?.keys))}
   })
   return {names,rows}
+}
+
+// A course action opens an actual indexed PDF with its selector docked.
+// The course document remains cached, including answers not yet submitted.
+export function openRound(subject,options={}) {
+  let book
+  try{book=asBook(subject)}catch{return notify('未读到本机题卡索引。')}
+  const rid=options.rid||(options.day?'bio-'+options.day+'-1':'')
+  const row=rid?book.rows.find(r=>r.id===rid):book.rows[0]
+  if(!row)return notify('本机还没有这一轮的题卡。')
+  const phase=options.phase==='do'?'do':'learn'
+  const target=[...row[phase],...row[phase==='do'?'learn':'do']].find(item=>item.path&&item.p>0)
+  if(!target)return notify('本轮没有可以定位的 PDF。')
+  openPdf(target,true)
 }
 
 export function selector(subject) {

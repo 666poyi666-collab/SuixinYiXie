@@ -3,9 +3,7 @@ html, body { height:100%; margin:0; background:#f4f6f5; color:#23332e; font:15px
 body { display:flex; flex-direction:column; overflow:hidden; -webkit-tap-highlight-color:transparent }
 body.theme-dark { background:#181c25; color:#eef2fc; color-scheme:dark }
 [hidden], #root .sw-view[hidden] { display:none!important }
-#modes { display:flex; flex:none; justify-content:center; gap:6px; padding:6px; border-bottom:1px solid #8e9e971f }
-#modes button,.sw-close { border:0; border-radius:10px; font:inherit; color:inherit; background:transparent; min-height:40px; padding:6px 18px }
-#modes button[aria-pressed=true], .sw-close { background:#315bea; color:white }
+.sw-close { border:0; border-radius:10px; font:inherit; min-height:40px; padding:6px 18px; background:#315bea; color:white }
 #root { position:relative; flex:1; min-height:0; overflow:hidden }
 #root>.sw-view { box-sizing:border-box; width:100%; height:100%; min-height:0 }
 .sw-status { text-align:center; margin:12vh auto; padding:18px; max-width:32em; line-height:1.8; overflow-wrap:anywhere }
@@ -21,7 +19,7 @@ body.theme-dark { background:#181c25; color:#eef2fc; color-scheme:dark }
 .sw-modal .katex-display { overflow-x:auto; overflow-y:hidden; padding-block:6px }
 .sw-modal .katex { font-size:1.08em; white-space:normal }
 #root .chem-jump { position:relative; inset:auto!important; width:min(100%,880px); box-sizing:border-box; margin:auto; height:100%; max-height:100%; font-size:15px; border-radius:0; box-shadow:none }
-#root .chem-jump :is(.cq-grip,.cq-subjects,.mq-pager,[aria-label^="收起"],[aria-label^="关闭"]) { display:none!important }
+#root .chem-jump :is(.cq-grip,.cq-subjects,[aria-label^="收起"],[aria-label^="关闭"]) { display:none!important }
 #root .chem-jump.cq-mini { height:auto }
 #root .chem-jump :is(.mq-body,.mq-index,.mq-results,.cq-items,.cq-choose,.cq-rows) { flex:1; max-height:none }
 #root .chem-jump .cq-chip { min-width:84px; min-height:44px; padding:8px 12px }
@@ -33,6 +31,10 @@ body.theme-dark { background:#181c25; color:#eef2fc; color-scheme:dark }
 #root .chem-jump .cq-icon { min-width:40px }
 #root .chem-jump .mq-questions { grid-template-columns:repeat(auto-fill,minmax(104px,1fr)) }
 #root .chem-jump .mq-q { min-height:72px }
+#root .mq-card .mq-index { min-height:0 }
+#root .mq-card .mq-input { display:flex; align-items:center }
+#root .mq-card .mq-input input { flex:1; min-width:0 }
+#root .mq-card .mq-steps button { flex-shrink:0 }
 #root .chem-jump .mq-q strong { font-size:16px }
 #root .chem-jump .mq-q small { font-size:12px }
 #root .study-switch { display:none!important }
@@ -45,14 +47,59 @@ body.theme-dark { background:#181c25; color:#eef2fc; color-scheme:dark }
 #root .atlas .home { overflow:auto }
 #root .atlas .scrollview { min-height:0 }
 #root .ybt-row-lib { cursor:pointer }
-#root .ybt-main { height:100%; box-sizing:border-box; overflow:auto }
+#root .ybt-main { min-height:0; box-sizing:border-box; overflow:auto }
 #root .yg-root { overflow:auto }
 @media (max-height:460px) {
   #root .chem-jump:not(.cq-mini) { overflow:auto }
   #root .chem-jump :is(.mq-body,.mq-index,.cq-items,.cq-choose) { min-height:148px }
 }
 @media (max-width:480px) {
-  #modes button { padding-inline:10px; font-size:14px }
   #notice { width:80vw; box-sizing:border-box }
   #root .atlas .homeTitle { flex-wrap:wrap }
 }
+
+.ybt-host .ybt { position:relative }
+.ybt-host .markdown-rendered,.sw-modal .markdown-rendered { white-space:pre-wrap; overflow-wrap:anywhere }
+.ybt-host .katex-display { overflow:auto; padding-block:4px }
+.ybt-host .ybt-main-writing .ybt-review-work { padding-bottom:12px }
+.ybt-host .ybt-tablet-pad canvas { margin:0; box-sizing:border-box }
+.ybt-host .ybt-review-actions .sp-actions { margin:0 }
+.ybt-host .ybt-review-actions .sp-actions b { display:none }
+.ybt-host .ybt-review-actions .sp-btn { background:var(--ybt-surface); color:var(--ybt-ink); font-size:13px }
+.ybt-host .ybt-review-actions .sp-muted { color:var(--ybt-muted) }
+.ybt-host .ybt.is-grading { pointer-events:none }
+.sw-modal .ybt-modal textarea.ybt-note { min-height:9em; width:100%; display:block; margin-top:12px }
+.sw-modal .ybt-modal select.ybt-select { width:100%; max-width:100% }
+
+/* Match Obsidian's button defaults without requiring a desktop theme. */
+.ybt-host .ybt-top { padding:10px 18px 9px }
+.ybt-host .ybt-main > *, .ybt-host .ybt-tab-badge { box-sizing:border-box }
+.ybt-host .ybt-top .ybt-icon-btn { width:36px; height:36px; font-size:18px; border-radius:8px; padding:0;
+  color:var(--ybt-ink); border:1px solid var(--ybt-line); background:var(--ybt-surface); box-shadow:0 1px 3px #3323051c }
+.ybt-host .ybt-tabs { flex:none; padding-bottom:2px; gap:5px }
+.ybt-host .ybt-tab,.ybt-host button.ybt-row,.ybt-host .ybt-batch-chip {
+  background:#fff; color:var(--ybt-ink); box-shadow:0 1px 3px #33230524; border:1px solid #3323051f;
+}
+.ybt-host .ybt-tab { padding:7px 14px; border-radius:5px; min-height:36px }
+.theme-dark .ybt-host :is(.ybt-tab,button.ybt-row,.ybt-batch-chip) { background:var(--ybt-surface) }
+.ybt-host .ybt-tab.is-active { color:var(--ybt-accent) }
+.ybt-host .ybt-batch-chip.is-on { color:var(--ybt-accent); background:var(--ybt-accent-soft); border-color:var(--ybt-accent) }
+.ybt-host .ybt-hero { animation:none }
+.ybt-host .ybt-main { padding-top:16px }
+@media(max-height:650px) {
+  .ybt-host .ybt-top { padding-block:6px }
+  .ybt-host .ybt-hero { padding:16px 20px }
+}
+@media(max-width:540px) {
+  #root .chem-jump .mq-questions { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  #root .chem-jump .mq-q { min-height:52px }
+  #root .chem-jump .mq-q strong { font-size:14px }
+  #root .chem-jump .mq-q small { font-size:11px }
+  #root .chem-jump .mq-input .cq-icon { flex:none }
+  #root .chem-jump .mq-head { padding:4px 10px; gap:3px }
+  #root .chem-jump .mq-steps .cq-icon { min-width:30px }
+  #root .chem-jump .mq-steps { gap:0 }
+  #root .chem-jump .mq-actions button { min-height:38px }
+}
+.is-floating #root .chem-jump { width:100%; border:0 }
+.is-floating .sw-modal { width:94vw; padding:12px }

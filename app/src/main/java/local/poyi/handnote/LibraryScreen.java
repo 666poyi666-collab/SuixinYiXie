@@ -12,7 +12,7 @@ import static local.poyi.handnote.R.drawable.*;
 
 final class LibraryScreen {
     interface Actions {
-        void updates(); void subjects(); void subject(String subject); void theme(int selected); void settings();
+        void updates(); void subjects(); void theme(int selected); void settings();
         void sync(); void choose(); void reload(); void open(PdfEntry book);
     }
     final LinearLayout root;

@@ -8,7 +8,7 @@ import java.security.spec.X509EncodedKeySpec;
 
 /** Verified, bounded, data-only container. No extraction or filenames from a shared directory. */
 final class PluginBundle {
-    static final int ABI=1, BUILTIN=1, LIMIT=6*1024*1024;
+    static final int ABI=1, BUILTIN=2, LIMIT=6*1024*1024;
     private static final String KEY="MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtYLvNxWoFWv823eGKub77KwGsXYiCgnw2bH1C6c2tin8khcDHQB7Mh4kxtcqRBQ9riruWot71wBIraVSq3hQLA==";
     private static final String[] FILES={"index.html","app.js","app.css"};
     final int revision;

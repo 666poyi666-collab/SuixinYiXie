@@ -56,6 +56,15 @@ final class SubjectWebPolicy {
                 && !path.endsWith("README.md");
     }
 
+    static String mathGroup(String kind,String path) {
+        if ("错题".equals(kind)&&card(path))return "cards";
+        if (!visiblePath(path)||!path.endsWith(".md")||path.endsWith("README.md"))return null;
+        if ("笔记".equals(kind)&&path.startsWith("数学/笔记/")&&!path.startsWith("数学/笔记/素材/"))return "notes";
+        if ("标记".equals(kind)&&path.startsWith("数学/错题/marks/"))return "marks";
+        if ("收件箱".equals(kind)&&path.startsWith("数学/错题/inbox/"))return "inbox";
+        return null;
+    }
+
     static boolean book(String subject, String path) {
         if (code(subject) == null || "语文".equals(subject) || !visiblePath(path) ||
                 !path.toLowerCase(java.util.Locale.ROOT).endsWith(".pdf")) return false;
@@ -75,6 +84,15 @@ final class SubjectWebPolicy {
         books = Collections.unmodifiableList(paths);
     }
 
+    // Pass an index in the same filtered list as outbound links, never a file name.
+    String context(String entry, String path, int page, int count) {
+        int index=books.indexOf(path);
+        String name=entry!=null&&entry.matches("[一-龥]{1,12}")?entry:"";
+        String reader=index>=0&&page>0&&page<=count&&count<=999999?
+                ",\"reader\":{\"index\":"+index+",\"p\":"+page+",\"total\":"+count+"}":"";
+        return "{\"entry\":\""+name+"\""+reader+"}";
+    }
+
     static final class Target {
         final String path;
         final int page, x, y;
@@ -84,6 +102,10 @@ final class SubjectWebPolicy {
             this.x = x;
             this.y = y;
         }
+    }
+
+    static boolean refresh(String url,String from,boolean main,boolean gesture,String method){
+        return main&&gesture&&"GET".equals(method)&&START.equals(from)&&"sxxy-subject://refresh/".equals(url);
     }
 
     Target request(String url, String from, boolean main, boolean gesture, String method) {

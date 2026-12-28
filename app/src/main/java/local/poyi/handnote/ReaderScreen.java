@@ -32,6 +32,7 @@ final class ReaderScreen {
     private final Previews previews;
     private final SharedPreferences prefs;
     private final Stage field;
+    FrameLayout paper(){return field;}
     private final PenStudio studio;
     private final boolean narrow;
     private boolean compact, expanded;
@@ -56,7 +57,7 @@ final class ReaderScreen {
         u.pad(top,5,0);u.add(root,top,-1,42);
         back=button(top,ic_back,"返回书库",actions::back);
         panelToggle=button(top,ic_panel,"缩略图",this::togglePanel);
-        subjects=button(top,ic_subject,"本页学科",actions::subjects);
+        subjects=button(top,ic_subject,"快速跳题",actions::subjects);
         title=u.text("",13,TEXT,true);u.pad(title,7,0);title.setOnClickListener(v->showTitle());
         u.add(top,title,0,-1);
         undo=button(top,ic_undo,"撤销",actions::undo);
@@ -205,7 +206,7 @@ final class ReaderScreen {
         if(ink.writing())return;
         Ui.Menu menu=u.new Menu();
         if(title.getVisibility()!=View.VISIBLE&&book!=null)menu.item(ic_page,book.title,this::showTitle);
-        if(!subjects.isShown())menu.item(ic_subject,"本页插件",actions::subjects);
+        if(!subjects.isShown())menu.item(ic_subject,"快速跳题",actions::subjects);
         if(!cloud.isShown())menu.item(ic_cloud,"同步中心",actions::sync);
         if(!panelToggle.isShown()&&!field.focus)
             menu.item(ic_panel,expanded?"收起缩略图":"展开缩略图",this::togglePanel);

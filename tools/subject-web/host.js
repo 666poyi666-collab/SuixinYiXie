@@ -1,6 +1,5 @@
 // One document per subject. Typed messages go through portal.js, with no direct file or network access.
 export const root = document.getElementById('root')
-const tabs = document.getElementById('modes')
 const notice = document.getElementById('notice')
 const snapshot = new Map()
 for (const node of document.querySelectorAll('script[type="application/json"][id^="sw-"]')) {
@@ -34,6 +33,25 @@ if (!window.ResizeObserver) window.ResizeObserver = class {
   disconnect() {}
 }
 
+let context = read('context', {})
+export const floating = read('floating',false)
+if(floating){
+  document.body.classList.add('is-floating')
+  window.addEventListener('message',event=>{
+    if(typeof event.data!=='string'||!event.data.startsWith('sx-page:')||event.data.length>200)return
+    let next
+    try{next=JSON.parse(event.data.slice(8))}catch{return}
+    if(!next||next.entry!==context.entry||JSON.stringify(next)===JSON.stringify(context))return
+    context=next
+    window.dispatchEvent(new Event('sx-page'))
+  })
+}
+export function actualPage() {
+  const p=context.reader
+  if (p && books[p.index] && Number.isInteger(p.p) && Number.isInteger(p.total) &&
+      p.p>0 && p.p<=p.total) return {path:books[p.index],p:p.p,total:p.total}
+}
+
 let messageTimer
 export function notify(text) {
   notice.textContent = text
@@ -41,13 +59,13 @@ export function notify(text) {
   clearTimeout(messageTimer)
   messageTimer = setTimeout(()=>{ notice.hidden = true }, 4000)
 }
-export function openPdf(target) {
+export function openPdf(target,panel=false) {
   const page = target?.p, index = books.indexOf(target?.path)
   if (index < 0 || !Number.isInteger(page) || page < 1 || page > 999999) {
     notify('未找到唯一的本机原书或有效物理页，请核对目录并重新扫描。')
     return false
   }
-  let url = 'sxxy-subject://pdf/'+index+'/'+page
+  let url = (panel?'sxxy-subject://jump/':'sxxy-subject://pdf/')+index+'/'+page
   const a = target.anchor
   if (Array.isArray(a) && a.length>=2 && [a[0],a[1]].every(n=>Number.isFinite(n)&&n>=0&&n<=1))
     url += '/'+Math.round(a[0]*1e6)+'/'+Math.round(a[1]*1e6)
@@ -87,7 +105,7 @@ function failed() {
   el.className = 'sw-status'
   el.setAttribute('role','alert')
   el.textContent = '该页资料未同步、格式不兼容或加载失败。可切换其他页面，或回书库核对同步状态。'
-  // Keep independent tabs accessible if one plugin encounters a malformed record.
+  // A broken source should only affect its own view.
   const active = root.querySelector('.sw-view:not([hidden])')
   ;(active || root).replaceChildren(el)
 }
@@ -95,21 +113,16 @@ window.addEventListener('error', failed)
 window.addEventListener('unhandledrejection', failed)
 
 export function pages(entries, sources = {}) {
-  // Keep each source tree mounted while switching tabs, including its search and scroll.
-  const views = new Map()
-  for (const [name, mount] of Object.entries(entries)) {
-    const button = document.createElement('button')
-    button.textContent = name
-    button.onclick = ()=>select(name)
-    tabs.append(button)
-    views.set(name,{mount, button})
-  }
+  // Only the original plugin occupies the window. Secondary tools are selected
+  // from the native picker. Keep a mounted page's drafts and scroll on resume.
+  const views = new Map(Object.entries(entries).map(([k,mount])=>[k,{mount}]))
+  const first = views.keys().next().value
   function select(name, options) {
+    if (!views.has(name)) name=first
     const view = views.get(name)
-    for (const v of views.values()) {
-      v.button.setAttribute('aria-pressed', String(v===view))
-      if (v.el) v.el.hidden = v!==view
-    }
+    const changed = !view.el || view.el.hidden
+    for (const v of views.values()) if (v.el) v.el.hidden = v!==view
+    if (changed) for (const el of document.querySelectorAll('body > .sw-shade')) el.remove()
     if (view.el && !options) return
     if (!view.el) {
       view.el = document.createElement('div')
@@ -131,9 +144,13 @@ export function pages(entries, sources = {}) {
       view.el.append(p)
     })
   }
-  tabs.hidden = views.size < 2
+  window.addEventListener('sx-open',event=>{
+    context=event.detail
+    select(context.entry)
+    window.dispatchEvent(new Event('sx-page'))
+  })
   root.replaceChildren()
-  select(views.keys().next().value)
+  select(context.entry)
   return select
 }
 

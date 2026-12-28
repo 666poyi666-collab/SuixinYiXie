@@ -32,6 +32,25 @@ public final class SubjectWebTest {
         for (String tail : Arrays.asList("../私有.pdf","x//a.pdf",".data/q.pdf","x.md","x.pdf.ink",
                 "x%2fy.pdf","x\\a.pdf","x.pdf#q","q?.pdf","a.sync-conflict-1.pdf","x\u202e.pdf",
                 "dir/\n.pdf"," file.pdf","file:/A.pdf")) check(!book("数学", "数学/" + tail));
+        check("marks".equals(mathGroup("标记","数学/错题/marks/知识点.md")));
+        check("inbox".equals(mathGroup("收件箱","数学/错题/inbox/候选.md")));
+        check(mathGroup("标记","数学/错题/inbox/候选.md")==null);
+        check(mathGroup("错题","数学/错题/cards/.data/x.md")==null);
+        check("notes".equals(mathGroup("笔记","数学/笔记/笔记.md")));
+        check(mathGroup("笔记","数学/笔记/素材/笔记.md")==null);
+        check(mathGroup("记忆卡","数学/笔记/笔记.md")==null);
+        check(mathGroup("收件箱","数学/错题/inbox/x.sync-conflict-test.md")==null);
+        check(refresh("sxxy-subject://refresh/",START,true,true,"GET"));
+        check(!refresh("sxxy-subject://refresh/",ORIGIN,true,true,"GET"));
+        check(!refresh("sxxy-subject://refresh/",START,true,false,"GET"));
+        check(!refresh("sxxy-subject://refresh/",START,false,true,"GET"));
+        check(!refresh("sxxy-subject://refresh/",START,true,true,"POST"));
+        SubjectWebPolicy mathPolicy=new SubjectWebPolicy("数学",Arrays.asList(M,"化学/非当前科.pdf"));
+        check(mathPolicy.context("数学题卡",M,2,3).equals("{\"entry\":\"数学题卡\",\"reader\":{\"index\":0,\"p\":2,\"total\":3}}"));
+        check(!mathPolicy.context("数学题卡","化学/非当前科.pdf",2,3).contains("reader"));
+        check(!mathPolicy.context("数学题卡",M,4,3).contains("reader"));
+        check(!mathPolicy.context("数学题卡",M,0,3).contains("reader"));
+        check(!mathPolicy.context("</script>",M,1,3).contains("<"));
         check(card(CARD));
         check(card("数学/错题/cards/示例.md"));
         for (String path : Arrays.asList("数学/笔记/cards/x.md","数学/错题/cards/../x.md","数学/错题/cards/README.md",
@@ -121,10 +140,23 @@ public final class SubjectWebTest {
         check(page("化学",files,paths(CHEM,COURSE,CHEM_LOG),none).contains("sw-log"));
         String atlas = "生物语文/插件源码/atlas/";
         check(!page("生物",files,paths(BIO,atlas+"plan.json",atlas+"shelf.json"),none).contains(M));
-        String math = page("数学",files,paths(MATH,CARD),Arrays.asList(item("数学",CARD),
+        String math = page("数学",files,paths(MATH,CARD,"数学/错题/.data/reviews.jsonl"),Arrays.asList(item("数学",CARD),
                 new Item("数学","笔记","","","","数学/错题/cards/样本/非错题.md",0,-1,-1,""),
                 item("数学",CARD),item("数学","数学/笔记/示例.md"),item("生物","数学/错题/cards/其他.md")));
         check(math.contains(CARD) && math.contains("题面") && math.contains(M));
+        for(String subject:Arrays.asList("数学","生物","化学")){
+            Set<String> remaining=subject.equals("数学")?paths(MATH):subject.equals("生物")?paths(BIO):paths(CHEM,COURSE);
+            SubjectWebData picker=new SubjectWebData((path,limit)->{
+                check(remaining.remove(path));return "{}";
+            },(path,limit)->{throw new AssertionError("no note reads allowed");},()->false);
+            InputStream input=picker.jump(MARKER,subject,new SubjectWebPolicy(subject,paths(M)),false);
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            for(int b;(b=input.read())>=0;)out.write(b);
+            input.close();
+            String html=out.toString(StandardCharsets.UTF_8.name());
+            check(remaining.isEmpty()&&html.contains("sw-floating")&&!html.contains("sx-host"));
+            check(!html.contains("sw-cards")&&!html.contains("sw-pending")&&!html.contains("sw-reviews"));
+        }
         for (String html : Arrays.asList("",MARKER+MARKER,MARKER)) {
             SubjectWebData source = new SubjectWebData((path,limit)->{throw new AssertionError();},
                     (path,limit)->{throw new AssertionError();},()->html.equals(MARKER));

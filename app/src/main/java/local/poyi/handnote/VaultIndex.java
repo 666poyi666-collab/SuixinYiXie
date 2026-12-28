@@ -81,7 +81,7 @@ final class VaultIndex {
     private StudyNote noteHeader(String path,InputStream in)throws IOException{
         String label=path.substring(path.lastIndexOf('/')+1,path.length()-3);
         long length=lengths.getOrDefault(path,-1L);
-        if(path.startsWith("数学/错题/cards/")&&length>0&&length<=Math.min(remainingCards,StudyJson.MAX_NOTE)){
+        if(length>0&&length<=Math.min(remainingCards,StudyJson.MAX_NOTE)){
             byte[] data=cardSnapshot(in,(int)length);
             if(data!=null&&data.length==length){
                 String raw=new String(data,StandardCharsets.UTF_8);
@@ -209,7 +209,7 @@ final class VaultIndex {
                     lengths.put(key,cursor.getLong(4));versions.put(key,id+"|"+cursor.getLong(3)+"|"+cursor.getLong(4));
                 } else if(SubjectCatalog.INPUTS.contains(prefix+name)||SubjectCatalog.note(prefix+name)) {
                     inputs.put(key,DocumentsContract.buildDocumentUriUsingTree(tree,id));
-                    if(key.startsWith("数学/错题/cards/")&&!cursor.isNull(4))lengths.put(key,cursor.getLong(4));
+                    if(key.startsWith("数学/错题/")&&!cursor.isNull(4))lengths.put(key,cursor.getLong(4));
                 } else if(name.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
                     result.add(new PdfEntry(name,id,parent,
                             DocumentsContract.buildDocumentUriUsingTree(tree,id),prefix+name,cursor.getLong(3),cursor.isNull(4)?-1:cursor.getLong(4)));

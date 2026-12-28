@@ -1,11 +1,11 @@
 import {render} from 'preact'
 import {read,pages,dark} from './host.js'
 import {App} from './src/app.tsx'
-import {enabled,records} from './portal.js'
+import './portal.js'
 import {submitChineseRating} from './src/logic/chinese.ts'
 import {Store} from './src/storage.ts'
 
-pages({语文(el){
+pages({语文背诵(el){
   const store = new Store()
   const library = read('library'), state = read('state')
   if (!library.chinese?.items?.length || !state.chinese) throw Error()
@@ -24,4 +24,4 @@ pages({语文(el){
   if (dark) store.state.settings.theme='dark'
   el.classList.add('wb-root-host')
   render(<App store={store} resume={{page:'zh-today'}}/>,el)
-},...(enabled?{背诵记录:records('背诵与复习',[['篇目','zh'],['分段','segment'],['到期','@due'],['已记录','@logged']],'zh')}:{} )})
+}})

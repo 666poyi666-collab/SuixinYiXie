@@ -1,13 +1,12 @@
 import {render} from 'preact'
 import {read,dark,pages,openPdf} from './host.js'
 import {enabled,records} from './portal.js'
-import {selector} from './selectors.jsx'
+import {selector,openRound} from './selectors.jsx'
 
 const atlas=el=>el.classList.add('atlas',dark?'dark':'light')
-const select = pages({
+pages({
   生物题卡: selector('bio'),
-  ...(enabled?{复习:records('生物复习',[['到期','@due'],['遮挡','image'],['整卡','atlas'],['加练','branch'],['错题','redo'],['全部','']],'@due'),
-    练习记录:records('生物题卡',[['题卡','bio-pdf'],['已记录','@logged']],'bio-pdf')}:{}),
+  ...(enabled?{生物复习:records('生物复习',[['到期','@due'],['遮挡','image'],['整卡','atlas'],['加练','branch'],['错题','redo'],['全部','']],'@due')}:{}),
   async 课程安排(el) {
     const {Today}=await import('./atlas/today.jsx')
     atlas(el)
@@ -24,4 +23,4 @@ const select = pages({
   课程安排:'生物语文/插件源码/atlas/plan.json',
   教材书架:'生物语文/插件源码/atlas/shelf.json'
 })
-window.addEventListener('yigou-bio-jump',e=>select('生物题卡',{day:e.detail.day,phase:'do'}))
+window.addEventListener('yigou-bio-jump',e=>openRound('bio',{day:e.detail.day,phase:'do'}))

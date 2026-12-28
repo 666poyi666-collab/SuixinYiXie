@@ -9,7 +9,12 @@ const ready=new Promise(resolve=>{
     port=event.ports[0]
     port.onmessage=({data})=>{
       const row=JSON.parse(data)
-      if(row.event){window.dispatchEvent(new CustomEvent('sx-refresh',{detail:row.event}));return}
+      if(row.event){
+        if(row.event==='resume' && row.context)window.dispatchEvent(new CustomEvent('sx-open',{detail:row.context}))
+        if(row.event==='stale')notify('本学科有新进度，请重新打开后核对。')
+        window.dispatchEvent(new CustomEvent('sx-refresh',{detail:row.event}))
+        return
+      }
       const item=pending.get(row.id)
       if(!item)return
       clearTimeout(item.timer);pending.delete(row.id)
@@ -34,6 +39,7 @@ async function call(op,data={}){
     port.postMessage(raw)
   })
 }
+export const entries=(type,query='',offset=0)=>call('list',{type,query,offset})
 export const openItem=key=>call('open',{key})
 const sending=new Set()
 export async function commit(card,action,text=''){
@@ -83,7 +89,7 @@ async function picture(parent,card,answer){
   const img=element('img','sp-picture')
   img.alt=answer?'原图':'遮挡图';img.src='data:image/png;base64,'+base64;parent.append(img)
 }
-function sheet(body,card){
+export function sheet(body,card,inline=false){
   const panel=element('section','sp-sketch'),bar=element('div','sp-actions'),canvas=element('canvas','sp-paper')
   canvas.width=1600;canvas.height=1200
   const ctx=canvas.getContext('2d',{alpha:false})
@@ -119,22 +125,38 @@ function sheet(body,card){
     const p=active.p;p.push([unit((e.clientX-r.left)/r.width),unit((e.clientY-r.top)/r.height),e.pressure||.5,Math.round(e.timeStamp-active.start)])
     ink(active,p.length-1)
   }
+  // Keep vertical pen strokes out of browser panning. Finger scroll is
+  // handled separately so the review sheet never traps tablet navigation.
+  let finger
   canvas.onpointerdown=e=>{
-    if(preview||active||e.pointerType==='touch'||e.button!==0)return
+    if(e.pointerType==='touch'){
+      if(!active&&!finger){
+        const scroller=canvas.closest('.ybt-main,.sp-content,.sw-modal')
+        if(scroller){canvas.setPointerCapture(e.pointerId);finger={id:e.pointerId,y:e.clientY,top:scroller.scrollTop,scroller}}
+      }
+      return
+    }
+    if(preview||active||e.button!==0)return
+    finger=null
     canvas.setPointerCapture(e.pointerId)
     active={t:'pen',id:'web-'+Date.now()+'-'+e.pointerId+'-'+strokes.length,w:2,c:'#2847aa',p:[],pointer:e.pointerId,start:e.timeStamp}
     point(e)
   }
   canvas.onpointermove=e=>{
+    if(finger?.id===e.pointerId){finger.scroller.scrollTop=finger.top+finger.y-e.clientY;return}
     if(active?.pointer!==e.pointerId)return
     const batch=e.getCoalescedEvents?.()
     for(const x of batch?.length?batch:[e])point(x)
   }
   canvas.onpointerup=e=>{
+    if(finger?.id===e.pointerId){finger=null;return}
     if(active?.pointer!==e.pointerId)return
     point(e);delete active.pointer;delete active.start;strokes.push(active);active=null;save()
   }
-  canvas.onpointercancel=e=>{if(active?.pointer===e.pointerId){active=null;draw(strokes)}}
+  canvas.onpointercancel=e=>{
+    if(finger?.id===e.pointerId)finger=null
+    if(active?.pointer===e.pointerId){active=null;draw(strokes)}
+  }
   draw(strokes)
   bar.append(element('b','','手写重做'),button('撤销',()=>{if(strokes.length&&!active&&!preview){strokes.pop();draw(strokes);save()}}),
     button('上次提交',async b=>{
@@ -144,7 +166,8 @@ function sheet(body,card){
       if(!ink.length)throw Error('还没有上次提交的笔迹')
       preview=true;draw(ink);b.textContent='返回草稿'
     }),label)
-  panel.append(bar,canvas);body.append(panel)
+  if(inline)body.append(bar,canvas)
+  else{panel.append(bar,canvas);body.append(panel)}
   return async()=>{if(active||preview)throw Error('请先回到草稿并抬笔');await chain;if(failure)throw failure}
 }
 export async function attach(body,key,options={}){

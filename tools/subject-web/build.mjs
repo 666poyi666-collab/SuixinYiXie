@@ -98,7 +98,7 @@ try {
   }
   transform(sources)
   for (const [name, content] of Object.entries(sources)) write(staging, name, content)
-  for (const name of ['host.js','portal.js','physics.jsx','zh.jsx','en.js','bio.jsx','chem.jsx','math.jsx','selectors.jsx','mistakes.js'])
+  for (const name of ['host.js','portal.js','physics.jsx','zh.jsx','en.js','bio.jsx','chem.jsx','math.jsx','selectors.jsx','mistakes.js','math-text.js'])
     write(staging, name, local(name))
   const jump = ['src/chem/jump.css', 'src/chem/math-panel.css']
   const styles = {
