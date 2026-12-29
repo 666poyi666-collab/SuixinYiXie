@@ -46,7 +46,7 @@ final class SyncCenter {
         LinearLayout title=u.row();title.setPadding(u.d(21),0,u.d(10),0);
         u.add(title,u.icon(ic_cloud,BLUE,0),24,24);u.gap(title,9);
         u.add(title,u.text("同步中心",19,TEXT,true),0,-1);
-        u.add(title,u.button(ic_sync,"刷新回执",main::checkSync),41,41);
+        u.add(title,u.button(ic_sync,"刷新笔迹和回执",main::checkSync),41,41);
         u.add(title,u.button(ic_close,"关闭同步中心",this::hide),41,41);
         u.add(sheet,title,-1,58);
         scroll=new ScrollView(u.c);scroll.setVerticalScrollBarEnabled(false);
@@ -148,7 +148,10 @@ final class SyncCenter {
             title="先选择讲义库";description="选择与电脑共享的文件夹，才能核对笔迹。";
         }else if(session.active()&&(!"已保存".equals(session.status())||session.hasChanges())){
             title=session.status().isEmpty()?"正在保存本机笔迹":session.status();
-            description="等本机保存完成后再换设备。";tone=GOLD;icon=ic_clock;
+            if(session.refreshPending())description="正在保留原画面。可点右上角刷新，读到新内容后再继续写。";
+            else if(session.readOnly())description="可查看旧笔迹，当前讲义不会写回。";
+            else description="等本机保存完成后再换设备。";
+            tone=GOLD;icon=ic_clock;
         }else if(!sync.issue.isEmpty()){
             title=sync.missingFolder?"未接入电脑回执":"暂时读不到回执";
             description=sync.issue;tone=GOLD;icon=ic_alert;
@@ -185,8 +188,12 @@ final class SyncCenter {
         if(records.records.isEmpty()&&!separate)return;
         section("最近笔迹",sync!=null&&sync.lastCheck>0?stamp.format(new Date(sync.lastCheck))+" 核对":"");
         if(separate){
+            String label="暂无本版回执";
+            if(session.refreshPending())label="刷新待重试";
+            else if(session.readOnly())label="旧版只读";
+            else if(dirty)label=session.status().contains("失败")?"保存失败":"本机处理中";
             row(ic_page,path.substring(path.lastIndexOf('/')+1),"当前讲义 · 第 "+session.physicalPage()+" 页",
-                    dirty?session.status().contains("失败")?"保存失败":"本机处理中":"暂无本版回执",dirty?GOLD:SUB);
+                    label,dirty?GOLD:SUB);
         }
         ArrayList<ReceiptBook.Stamp> list=new ArrayList<>(records.records.values());
         Collections.reverse(list);

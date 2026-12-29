@@ -20,7 +20,13 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
     }
     public void sync(){ if(!writing())host.sync(); }
     String status(){return status;}
-    String revision(){return doc==null?null:doc.store.observedRevision;}
+    boolean readOnly(){return doc!=null&&doc.store.readOnly();}
+    boolean refreshPending(){return doc!=null&&doc.refreshError!=null&&!hasChanges();}
+    @Override public void retryInk(){checkInk(true);}
+    String revision(){
+        Sheet p=selected();
+        return p==null||p.dirty||p.saving||!p.edits.clean()||p.owner.refreshError!=null?null:p.edits.revision;
+    }
     private static final ExecutorService files=Executors.newSingleThreadExecutor();
     private static final ExecutorService journal=Executors.newSingleThreadExecutor();
     private static final ExecutorService render=Executors.newSingleThreadExecutor();
@@ -58,7 +64,9 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         final Map<Integer,String> errors=new HashMap<>();
         PdfBook pdf;
         int count;
-        boolean loading;
+        boolean loading,checkingInk,forceInk;
+        String refreshError;
+        int failedChecks;
         volatile boolean closed;
         Document(PdfEntry e,Uri t) {
             entry=e;tree=t;store=new InkStore(app,t,e.parentId,e.name);store.bind(e);
@@ -133,6 +141,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
                     if(doc!=null)doc.close();
                     doc=candidate;opening=false;currentPage=first=last=index;
                     doc.sheets.put(index,new Sheet(doc,index,loaded));
+                    inkView.setReadOnly(candidate.store.readOnly());
                     inkView.bind(b,loaded.strokes,layers,index,doc.count);
                     if(place!=null)inkView.restore(place.viewport);
                     else if(target!=null&&target.page>0)inkView.locate(target.y);
@@ -187,7 +196,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
             Sheet old=selected();
             if(old!=null&&old.dirty)enqueue(old);
             currentPage=index;
-            screen.render(doc.entry,index,doc.count);host.readerPage();
+            screen.render(doc.entry,index,doc.count);host.readerPage();host.updateStatus();
             ui.removeCallbacks(persistPage);ui.postDelayed(persistPage,300);
         }
         refresh();
@@ -213,6 +222,72 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
     }
     private boolean needed(int i) {
         return i>=low()&&i<=high()&&!inkView.ready(i)&&!doc.errors.containsKey(i);
+    }
+    // ShelfWatch also runs while a PDF is open. Only refresh the ink of
+    // resident, clean pages, leaving zoom, PDF tiles and unsaved work alone.
+    void checkInk(boolean force){
+        Document d=doc;
+        if(d==null||d.closed||destroyed)return;
+        d.forceInk|=force;
+        if(opening||writing()||d.checkingInk||d.loading||hasChanges()||inkView.hasSelection())return;
+        Map<Integer,InkStore.Page> before=new HashMap<>();
+        for(Sheet p:d.sheets.values()){
+            if(p.edits.clean()&&p.error==null)before.put(p.index+1,p.edits);
+        }
+        if(before.isEmpty())return;
+        // A failed read must not become a false success from a matching hint.
+        boolean full=d.forceInk||d.refreshError!=null;
+        d.forceInk=false;d.checkingInk=true;
+        files.execute(()->{
+            if(d.closed)return;
+            try{
+                Map<Integer,InkStore.Page> next=d.store.refresh(before,full);
+                ui.post(()->finishCheck(d,before,next,null,full));
+            }catch(Exception|OutOfMemoryError e){
+                String message=refreshProblem(e);
+                ui.post(()->finishCheck(d,before,null,message,full));
+            }
+        });
+    }
+
+    private static String refreshProblem(Throwable error){
+        if(error instanceof OutOfMemoryError)return "内存不足，请关闭其他讲义后重试";
+        String detail=error.getMessage();
+        if(detail!=null&&(detail.startsWith("讲义已经")||detail.startsWith("笔迹格式改变")
+                ||detail.startsWith("检测到同名")||detail.startsWith("暂不支持")))return detail;
+        return "暂未读到完整笔迹，已保留当前页，将自动重试";
+    }
+
+    private void finishCheck(Document d,Map<Integer,InkStore.Page> before,Map<Integer,InkStore.Page> next,
+                             String error,boolean full){
+        d.checkingInk=false;
+        if(d!=doc||destroyed||d.closed)return;
+        if(opening||writing()||hasChanges()||inkView.hasSelection()){
+            d.forceInk|=full;
+            return;
+        }
+        boolean retry=d.forceInk;
+        d.failedChecks=error==null?0:d.failedChecks+1;
+        boolean update=!Objects.equals(error,d.refreshError)||d.failedChecks==2;
+        d.refreshError=error;
+        if(next!=null)for(Map.Entry<Integer,InkStore.Page> entry:next.entrySet()){
+            int index=entry.getKey()-1;
+            Sheet sheet=d.sheets.get(index);
+            // A resumed save, recovered draft, page eviction or another edit
+            // invalidates the result even if the page number still matches.
+            if(sheet==null||sheet.edits!=before.get(index+1)||!sheet.edits.clean()
+                    ||sheet.dirty||sheet.saving||sheet.error!=null)continue;
+            InkStore.Page loaded=entry.getValue();
+            boolean changed=loaded.strokes!=sheet.edits.strokes;
+            sheet.edits=loaded;
+            if(changed){
+                sheet.undo.clear();sheet.redo.clear();
+                inkView.setStrokes(index,loaded.strokes);
+            }
+            update=true;
+        }
+        if(update){refresh();host.updateStatus();}
+        if(retry)checkInk(false);
     }
     private void pump() {
         if(doc==null||doc.loading||destroyed||doc.closed)return;
@@ -342,11 +417,11 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
                             JSONArray latest=external?InkPage.merge(snapshot.strokes,p.edits.strokes,saved.strokes):p.edits.strokes;
                             // A different page can advance the sidecar version. If
                             // this page was unchanged, preserve identities for delta drafts.
-                            p.edits=external?saved.edit(latest):new InkStore.Page(snapshot.strokes,latest,true,saved.fingerprint);
+                            p.edits=external?saved.edit(latest):saved.savedAs(snapshot.strokes,latest);
                             if(external)updateFromDisk(p,snapshot.strokes,latest);
                             if(onSaved!=null || p.index!=currentPage || p.saveDue)enqueue(p);
                         } else {
-                            p.edits=external?saved:new InkStore.Page(snapshot.strokes,snapshot.strokes,true,saved.fingerprint);
+                            p.edits=external?saved:saved.savedAs(snapshot.strokes,snapshot.strokes);
                             p.dirty=false;
                             if(external)updateFromDisk(p,snapshot.strokes,saved.strokes);
                         }
@@ -377,6 +452,8 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         else if(!inkView.ready(currentPage))show("正在载入页面");
         else if(hasChanges())show("保存中");
         else if(selected()!=null&&selected().edits.strokes!=selected().edits.base)show("本机草稿");
+        else if(doc.refreshError!=null)show((doc.failedChecks<2?"正在重试 · ":"笔迹刷新失败 · ")+doc.refreshError);
+        else if(readOnly())show("旧版笔迹 · 只读");
         else show("已保存");
     }
     private void show(String message){

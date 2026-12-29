@@ -1,0 +1,29 @@
+// Opt-in for native fixes while the desktop plugins are ahead of sources.json.
+// Only the reviewed HTML from the exact preceding public APK is reused.
+def prior = rootProject.file(project.property('reviewedWeb102'))
+def frozen = layout.buildDirectory.dir('generated/reviewedWeb102')
+def extract = tasks.register('restoreReviewedWeb102', Sync) {
+    inputs.file(prior)
+    outputs.upToDateWhen { false }
+    def expected = 'fbadc9c4eb53f6aef44bd97e769df75cf32c57f5273fb4afe9db59047c4e1395'
+    def known = ['zh','en','physics','math','chem','bio'].collectMany { id ->
+        ['index.html','app.js','app.css'].collect { 'assets/subject-web/'+id+'/'+it }
+    } + ['assets/subject-web/preact-LICENSE.txt','assets/subject-web/ts-fsrs-LICENSE.txt']
+    from({ zipTree(prior) }) {
+        include known
+        eachFile { it.path = it.path.substring('assets/'.length()) }
+        includeEmptyDirs = false
+    }
+    into frozen
+    doFirst {
+        if (java.security.MessageDigest.getInstance('SHA-256').digest(prior.bytes).encodeHex().toString() != expected)
+            throw new GradleException('必须提供已核验的 0.10.2 原始 APK')
+    }
+    doLast {
+        if (known.any { !new File(frozen.get().asFile,it.substring('assets/'.length())).isFile() })
+            throw new GradleException('网页资源不完整')
+    }
+}
+android.sourceSets.main.assets.srcDir(frozen)
+tasks.named('preBuild').configure { dependsOn extract }
+tasks.matching { it.name.startsWith('merge') && it.name.endsWith('Assets') }.configureEach { dependsOn extract }

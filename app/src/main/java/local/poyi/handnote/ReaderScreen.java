@@ -17,7 +17,7 @@ import static local.poyi.handnote.PdfInkView.Mode;
 /** One row, measured in physical pixels. Changing tools never relays out the paper. */
 final class ReaderScreen {
     interface Actions {
-        default void sync(){} void subjects(); void back(); void jump(int index); void undo(); void redo(); void save();
+        void retryInk(); default void sync(){} void subjects(); void back(); void jump(int index); void undo(); void redo(); void save();
     }
     final LinearLayout root;
     private final LinearLayout top, panel, palette, weights, selection, tools;
@@ -195,6 +195,10 @@ final class ReaderScreen {
         if(book!=null)Toast.makeText(u.c,book.path,Toast.LENGTH_LONG).show();
     }
     private void save(){
+        if(retrying()){
+            actions.retryInk();
+            Toast.makeText(u.c,"正在重新读取笔迹",Toast.LENGTH_SHORT).show();return;
+        }
         if(!status.isEmpty())Toast.makeText(u.c,status,Toast.LENGTH_SHORT).show();
         actions.save();
     }
@@ -465,14 +469,20 @@ final class ReaderScreen {
     }
     void history(boolean canUndo,boolean canRedo) { enable(undo,canUndo); enable(redo,canRedo); }
 
+    private boolean retrying(){return status.startsWith("笔迹刷新失败")||status.startsWith("正在重试");}
     void status(String s,boolean error) {
         status=s;
-        u.label(saved,s+"，点击保存");
+        boolean legacy=s.startsWith("旧版笔迹");
+        u.label(saved,legacy?s:s+(retrying()?"，点击重试":"，点击保存"));
         boolean waiting=s.startsWith("正在")||s.startsWith("保存中")||s.equals("本机草稿");
         saved.setImageResource(error?ic_alert:waiting?ic_clock:ic_check);
         saved.setColorFilter(error?ERROR:waiting?GOLD:GREEN);
-        notice.setVisibility(error?View.VISIBLE:View.GONE);
-        if(error) { notice.setText(s); notice.setTooltipText(s); }
+        notice.setVisibility(error||legacy?View.VISIBLE:View.GONE);
+        if(error||legacy){
+            notice.setTextColor(legacy?SUB:ERROR);
+            notice.setBackgroundColor(blend(PAPER,legacy?SUB:ERROR,.08f));
+            notice.setText(s);notice.setTooltipText(s);
+        }
     }
 
     private final class Thumbnail extends LinearLayout {

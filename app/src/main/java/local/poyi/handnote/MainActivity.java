@@ -95,7 +95,9 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         return !shelfIssue.isEmpty()||vault!=null&&(!vault.tracker.failure.isEmpty()||!vault.tracker.result.warnings.isEmpty());
     }
     void inspectShelf(){
-        if(!foreground||refreshing||scanning||vault==null||!canUpdate())return;
+        if(!foreground||refreshing||scanning||vault==null)return;
+        if(session.active()){session.checkInk(false);return;}
+        if(!canUpdate())return;
         refreshing=true;
         VaultIndex base=vault;
         Uri selected=tree;
@@ -378,9 +380,10 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     }
     void syncDetails(boolean visible){
         if(monitor!=null)monitor.details(visible);
-        if(visible){checkStudies();refreshSync();}
+        if(visible){session.checkInk(false);checkStudies();refreshSync();}
     }
     void checkSync(){
+        session.checkInk(true);
         if(monitor!=null)monitor.check();
         checkStudies();refreshSync();
     }
@@ -489,6 +492,9 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     @Override protected void onResume() {
         super.onResume();foreground=true;updater.resume();
         watch.attach(tree,true);refreshBundles();
+        // A provider may preserve size and timestamps after replacing older
+        // files without a revision. Bypass hints once on foreground entry.
+        session.checkInk(true);
         checkHandler.removeCallbacks(studyTick);checkHandler.post(studyTick);
         if(monitor!=null)monitor.foreground(true);
     }

@@ -2,6 +2,10 @@
 
 [分支导航](README.md) · UX-02、UX-03、UX-08 · [性能实验](性能与渲染.md) · [0.6.0 记录](../验证/0.6.0.md)
 
+## 0.10.3 · 保留当前阅读位置
+
+[ReaderSession](../../app/src/main/java/local/poyi/handnote/ReaderSession.java) 在文件线程读入当前驻留页，回到界面线程复核文档、页对象、编辑状态和选区。仅替换变化页的手写图层并清除该页过期的撤销历史，不重开 PDF。文件暂时不可读时保留现有画面，持续失败时显示重试提示。详见[笔迹核对](存储与同步.md)。
+
 ## 0.9.0 · 本地候选
 
 UX-10　[PdfBook](../../app/src/main/java/local/poyi/handnote/PdfBook.java) 保留系统渲染，并在明确显示、隐藏时使用 PdfiumAndroidKt 2.0.1。封面、整页、视口图块用同一选择。缓存键区分显示模式，笔迹文件不变。电脑端使用[可选插件](../../plugin/shelf-companion/README.md)。两端偏好独立，只有指定的语法填空讲义默认隐藏。

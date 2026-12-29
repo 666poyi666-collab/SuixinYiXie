@@ -12,10 +12,36 @@ import java.nio.charset.StandardCharsets;
 
 /** Read only the editable page into memory. Other pages and plugin metadata pass through. */
 final class InkPage {
+    static final class Batch {
+        final Map<Integer,JSONArray> pages=new LinkedHashMap<>();
+        String revision;
+        boolean legacy;
+        Batch(Collection<Integer> requested){
+            for(int i:requested)pages.put(i,new JSONArray());
+        }
+    }
+
     static JSONArray read(InputStream input, int page) throws Exception {
+        return readPages(input,Collections.singleton(page)).pages.get(page);
+    }
+
+    // Large documents use one streaming pass for all resident sheets. Never
+    // construct JSON objects for unrelated pages or retain the entire file.
+    static Batch readPages(InputStream input, Collection<Integer> pages) throws Exception {
+        Batch batch=readForDisplay(input,pages);
+        if(batch.legacy)throw new IOException("旧版笔迹只读");
+        return batch;
+    }
+
+    // Legacy v2 has page arrays but no stable stroke IDs. Only the viewer
+    // accepts it. The index, write, merge and draft paths still require v3.
+    static Batch readForDisplay(InputStream input,Collection<Integer> pages)throws Exception{
+        Batch batch=new Batch(pages);
         try (JsonReader r = new JsonReader(new BufferedReader(new InputStreamReader(input,
                 StandardCharsets.UTF_8.newDecoder()), 65536))) {
-            return process(r, page, null, null,null);
+            process(r, 0, null, null,null,batch);
+            if(batch.legacy)batch.revision=null;
+            return batch;
         }
     }
 
@@ -28,14 +54,13 @@ final class InkPage {
                 StandardCharsets.UTF_8.newDecoder()), 65536));
              JsonWriter w = new JsonWriter(new BufferedWriter(new OutputStreamWriter(output,
                      StandardCharsets.UTF_8), 65536))) {
-            process(r, page, w, strokes,newRevision);
+            process(r, page, w, strokes,newRevision,null);
         }
     }
 
-    private static JSONArray process(JsonReader r, int page, JsonWriter w, JSONArray replacement,String newRevision) throws Exception {
+    private static void process(JsonReader r, int page, JsonWriter w, JSONArray replacement,String newRevision,Batch batch) throws Exception {
         r.setStrictness(Strictness.STRICT);
         String key = Integer.toString(page);
-        JSONArray result = new JSONArray();
         Set<String> fields = new HashSet<>();
         r.beginObject();
         if (w != null) w.beginObject();
@@ -45,10 +70,15 @@ final class InkPage {
             if (field.equals("transaction") && r.peek() != JsonToken.NULL)
                 throw new IOException("电脑端正在处理笔迹，稍后重试");
             if (field.equals("version")) {
-                if (r.nextInt() != 3) throw new IOException("暂不支持此笔迹版本");
+                int version=r.nextInt();
+                if(version==2&&batch!=null)batch.legacy=true;
+                else if(version!=3)throw new IOException("暂不支持此笔迹版本");
                 if (w != null) w.name(field).value(3);
-            } else if (field.equals("reviewRevision") && w != null) {
-                r.skipValue();
+            } else if (field.equals("reviewRevision")) {
+                if(batch!=null&&r.peek()==JsonToken.STRING){
+                    String value=r.nextString();
+                    if(value.matches("[a-f0-9]{32}"))batch.revision=value;
+                }else r.skipValue();
             } else if (field.equals("pages")) {
                 if (w != null) {
                     w.name("reviewRevision").value(newRevision);
@@ -61,7 +91,12 @@ final class InkPage {
                     if (!keys.add(name) || r.peek() != JsonToken.BEGIN_ARRAY)
                         throw new IOException("笔迹页格式错误");
                     if (w != null) w.name(name);
-                    if (!key.equals(name)) {
+                    int numbered=-1;
+                    if(batch!=null){
+                        try{numbered=Integer.parseInt(name);}catch(NumberFormatException ignored){}
+                    }
+                    if (batch!=null ? numbered<0 || !batch.pages.containsKey(numbered)
+                            || !Integer.toString(numbered).equals(name) : !key.equals(name)) {
                         if (w == null) r.skipValue(); else transfer(r, w, 0);
                     } else if (w != null) {
                         r.skipValue();
@@ -69,8 +104,9 @@ final class InkPage {
                     } else {
                         StringWriter buffer = new StringWriter();
                         try (JsonWriter tmp = new JsonWriter(buffer)) { transfer(r, tmp, 0); }
-                        result = new JSONArray(buffer.toString());
+                        JSONArray result = new JSONArray(buffer.toString());
                         index(result);
+                        batch.pages.put(numbered,result);
                     }
                 }
                 r.endObject();
@@ -85,7 +121,6 @@ final class InkPage {
         if (!fields.contains("pages") || !fields.contains("version") || r.peek() != JsonToken.END_DOCUMENT)
             throw new IOException("笔迹文件不完整，已停止写入");
         if (w != null) w.endObject();
-        return result;
     }
 
     private static void transfer(JsonReader r, JsonWriter w, int depth) throws IOException {

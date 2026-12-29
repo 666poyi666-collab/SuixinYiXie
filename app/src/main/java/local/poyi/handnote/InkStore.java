@@ -15,6 +15,9 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.Map;
+import java.util.Collections;
+import java.util.HashSet;
 
 /** One immutable document address. All calls run on the serial storage worker. */
 final class InkStore {
@@ -26,8 +29,11 @@ final class InkStore {
     // Only the serial storage worker touches the source index or writes the vault.
     private InkDirectory indexed;
     private byte[] indexDigest;
-    private long indexSize=-1,indexTime=-1,documentSize=-1,documentTime=-1;
+    private long documentSize=-1,documentTime=-1;
     private Uri indexedUri;
+    private InkSource indexedSource;
+    private volatile Boolean legacy;
+    boolean readOnly(){return Boolean.TRUE.equals(legacy);}
     private final HashMap<Integer,Long> draftVersions=new HashMap<>();
 
     InkStore(Context context, Uri tree, String parent, String name) {
@@ -41,10 +47,15 @@ final class InkStore {
         final JSONArray base, strokes;
         final boolean existed;
         final byte[] fingerprint;
-        Page(JSONArray base, JSONArray strokes, boolean existed,byte[] fingerprint) {
-            this.base=base; this.strokes=strokes; this.existed=existed;this.fingerprint=fingerprint;
+        final InkSource source;
+        final String revision;
+        Page(JSONArray base,JSONArray strokes,boolean existed,byte[] fingerprint,InkSource source,String revision){
+            this.base=base;this.strokes=strokes;this.existed=existed;this.fingerprint=fingerprint;
+            this.source=source;this.revision=revision;
         }
-        Page edit(JSONArray next){return new Page(base,next,existed,fingerprint);}
+        Page edit(JSONArray next){return new Page(base,next,existed,fingerprint,source,revision);}
+        Page savedAs(JSONArray clean,JSONArray next){return new Page(clean,next,true,fingerprint,source,revision);}
+        boolean clean(){return base==strokes;}
     }
 
     private PdfEntry expectedBook;
@@ -110,8 +121,12 @@ final class InkStore {
         }
     }
 
-    private void remember(Uri uri,InkDirectory table,byte[] hash) {
-        indexedUri=uri;indexed=table;indexDigest=hash;indexTime=documentTime;indexSize=documentSize;
+    private InkSource source(Uri uri)throws IOException{
+        return new InkSource(uri==null?null:uri.toString(),documentSize,documentTime,uri==null?null:open(uri));
+    }
+
+    private void remember(Uri uri,InkDirectory table,byte[] hash,InkSource source){
+        indexedUri=uri;indexed=table;indexDigest=hash;indexedSource=source;
     }
     private InkDirectory directory(byte[] raw)throws Exception {
         try {return InkDirectory.open(raw);}
@@ -120,32 +135,75 @@ final class InkStore {
             InkPage.read(new ByteArrayInputStream(raw),0);return null;
         }
     }
-    Page load(int page)throws Exception {
+    // Runs only on the serial storage executor. No journal, save, or draft recovery
+    // in this path. Reject a moving/incomplete source before publishing any page.
+    Map<Integer,Page> refresh(Map<Integer,Page> resident,boolean force)throws Exception{
         Uri uri=locate();
-        JSONArray remote;
-        byte[] fingerprint=null;
-        if(uri==null)remote=new JSONArray();
-        else if(documentSize>0 && documentSize<=InkDirectory.LIMIT) {
-            if(indexed==null||!uri.equals(indexedUri)||indexSize!=documentSize||indexTime<=0||indexTime!=documentTime) {
-                byte[] raw=bounded(open(uri),(int)documentSize);
-                remember(uri,directory(raw),digest(raw));
+        InkSource next=source(uri);
+        HashSet<Integer> wanted=new HashSet<>();
+        for(Map.Entry<Integer,Page> e:resident.entrySet()){
+            Page old=e.getValue();
+            if(old!=null&&!old.clean())continue;
+            if(uri==null&&old!=null&&old.existed)throw new IOException("原笔迹暂未到达");
+            if(force||old==null||!next.same(old.source))wanted.add(e.getKey());
+        }
+        if(wanted.isEmpty())return Collections.emptyMap();
+        InkDirectory table=null;
+        InkPage.Batch batch=null;
+        byte[] hash=null;
+        if(uri!=null){
+            if(documentSize>0&&documentSize<=InkDirectory.LIMIT){
+                if(!force&&indexed!=null&&uri.equals(indexedUri)&&next.same(indexedSource)){
+                    table=indexed;hash=indexDigest;
+                }else{
+                    byte[] raw=bounded(open(uri),(int)documentSize);
+                    try{table=InkDirectory.open(raw);hash=digest(raw);}
+                    catch(IOException unsupported){
+                        batch=InkPage.readForDisplay(new ByteArrayInputStream(raw),wanted);
+                    }
+                }
             }
-            remote=indexed==null?InkPage.read(open(uri),page):indexed.read(page);
-            fingerprint=indexed==null?null:indexed.fingerprint(page);
-        } else remote=InkPage.read(open(uri),page);
-        observedRevision=uri!=null&&indexed!=null&&uri.equals(indexedUri)&&indexSize==documentSize?indexed.revision():null;
+            if(table==null&&batch==null)batch=InkPage.readForDisplay(open(uri),wanted);
+        }
+        String revision=table!=null?table.revision():batch!=null?batch.revision:null;
+        Map<Integer,Page> changes=new HashMap<>();
+        for(int p:wanted){
+            Page old=resident.get(p);
+            byte[] fingerprint=table==null?null:table.fingerprint(p);
+            JSONArray remote;
+            if(old!=null&&fingerprint!=null&&Arrays.equals(fingerprint,old.fingerprint))remote=old.base;
+            else{
+                remote=table!=null?table.read(p):batch!=null?batch.pages.get(p):new JSONArray();
+                if(old!=null&&remote.length()==old.base.length()&&remote.toString().equals(old.base.toString()))
+                    remote=old.base;
+            }
+            changes.put(p,new Page(remote,remote,uri!=null,fingerprint,next,revision));
+        }
+        if(!next.same(source(locate())))throw new IOException("笔迹正在传输");
+        // Never change a document's editing mode under an open page or a draft.
+        boolean oldFormat=batch!=null&&batch.legacy;
+        if(legacy!=null&&legacy!=oldFormat)throw new IOException("笔迹格式改变，请重新打开讲义");
+        legacy=oldFormat;
+        remember(uri,table,hash,next);
+        return changes;
+    }
+
+    Page load(int page)throws Exception {
+        Page loaded=refresh(Collections.singletonMap(page,null),false).get(page);
+        JSONArray remote=loaded.strokes;
         synchronized(draftVersions) {
             AtomicFile pending=draft(page);
             if(!pending.getBaseFile().exists()&&!new File(pending.getBaseFile()+".bak").exists())
-                return new Page(remote,remote,uri!=null,fingerprint);
+                return loaded;
+            if(readOnly())throw new IOException("旧版笔迹无法合入本机草稿，已保留两份内容");
             JSONObject data=new JSONObject(new String(pending.readFully(),StandardCharsets.UTF_8));
-            if(uri==null&&data.getBoolean("existed"))throw new IOException("原文件暂时找不到，本机草稿仍在");
+            if(!loaded.existed&&data.getBoolean("existed"))throw new IOException("原文件暂时找不到，本机草稿仍在");
             JSONArray recovered=DraftCodec.recover(data,remote);
             if(remote.toString().equals(recovered.toString())) {
                 pending.delete();
-                return new Page(remote,remote,uri!=null,fingerprint);
+                return loaded;
             }
-            return new Page(remote,recovered,uri!=null,fingerprint);
+            return loaded.edit(recovered);
         }
     }
 
@@ -190,8 +248,8 @@ final class InkStore {
     }
 
     String verifiedRevision;
-    volatile String observedRevision;
     Page save(int page,Page state,long version)throws Exception {
+        if(readOnly())throw new IOException("旧版笔迹只读");
         verifiedRevision=null;
         journal(page,state,version,null);
         Uri uri=locate();
@@ -206,14 +264,15 @@ final class InkStore {
             table=indexed!=null&&Arrays.equals(indexDigest,before)?indexed:directory(bounded(new FileInputStream(source),(int)size));
         }
         boolean unmodified=table!=null&&state.fingerprint!=null&&Arrays.equals(table.fingerprint(page),state.fingerprint);
-        JSONArray remote=unmodified?state.base:table!=null?table.read(page):InkPage.read(new FileInputStream(source),page);
+        InkPage.Batch batch=table==null?InkPage.readPages(new FileInputStream(source),Collections.singleton(page)):null;
+        JSONArray remote=unmodified?state.base:table!=null?table.read(page):batch.pages.get(page);
         JSONArray result=unmodified?state.strokes:InkPage.merge(state.base,state.strokes,remote);
         if(uri!=null&&!unmodified&&remote.toString().equals(result.toString())) {
             if(!Arrays.equals(before,copy(open(uri),null)))throw new IOException("笔迹已更新，请重试");
             complete(page,version);source.delete();
-            observedRevision=table==null?null:table.revision();
+            String current=table==null?batch.revision:table.revision();
             // A no-op merge must not publish a new tablet version for somebody else's edit.
-            return new Page(result,result,true,table==null?null:table.fingerprint(page));
+            return new Page(result,result,true,table==null?null:table.fingerprint(page),null,current);
         }
         String revision=java.util.UUID.randomUUID().toString().replace("-","");
         InkDirectory stagedTable=null;
@@ -245,10 +304,13 @@ final class InkStore {
         copy(new FileInputStream(staged), out);
         if (!uri.equals(locate()) || !Arrays.equals(expected, copy(open(uri), null)))
             throw new IOException("保存后校验失败，已保留备份");
-        remember(uri,stagedTable,expected);
-        observedRevision=verifiedRevision=revision;
+        // Build the source hint from the verified bytes. Another device may
+        // already have replaced the path by the time this worker returns.
+        InkSource written=new InkSource(uri.toString(),staged.length(),documentTime,new FileInputStream(staged));
+        remember(uri,stagedTable,expected,written);
+        verifiedRevision=revision;
         complete(page,version);
         staged.delete();
-        return new Page(result,result,true,stagedTable==null?null:stagedTable.fingerprint(page));
+        return new Page(result,result,true,stagedTable==null?null:stagedTable.fingerprint(page),written,revision);
     }
 }

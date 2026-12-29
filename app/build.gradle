@@ -8,8 +8,8 @@ android {
         applicationId 'local.poyi.handnote'
         minSdk 26
         targetSdk 36
-        versionCode 17
-        versionName '0.10.2'
+        versionCode 18
+        versionName '0.10.3'
     }
 }
 
@@ -62,7 +62,9 @@ if (project.hasProperty('sxxyMeasure')) {
 // The PDF reader can be built without the reviewed desktop HTML plugin sources.
 // Never take previously generated assets if a local source was removed or changed.
 def subjectVault = System.getenv('HANDNOTE_SUBJECT_VAULT') ?: new File(System.getProperty('user.home'), 'Documents/Obsidian Vault').path
-if (!project.hasProperty('nativeStudyOnly') && (System.getenv('HANDNOTE_SUBJECT_VAULT') ||
+if (project.hasProperty('reviewedWeb102')) {
+    apply from: rootProject.file('gradle/reviewed-web-102.gradle')
+} else if (!project.hasProperty('nativeStudyOnly') && (System.getenv('HANDNOTE_SUBJECT_VAULT') ||
         new File(subjectVault, '生物语文/插件源码/src/main.tsx').isFile())) {
     apply from: rootProject.file('gradle/subject-web.gradle')
 }
