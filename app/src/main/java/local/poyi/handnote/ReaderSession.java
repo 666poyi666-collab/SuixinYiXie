@@ -18,8 +18,16 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         default void penStarted(){}
         default void persisted(Uri tree,String path,int page,String revision){}
     }
-    public void sync(){ if(!writing())host.sync(); }
+    public void sync(){
+        if(writing())return;
+        // Checking a pending save should not accept restored drafts or retry a conflict.
+        if(doc!=null)for(Sheet p:doc.sheets.values())
+            if(p.dirty&&!p.saving&&p.error==null)enqueue(p);
+        host.sync();
+    }
+    private static final String LOCAL_SAVED="本机已保存";
     String status(){return status;}
+    boolean locallySaved(){return LOCAL_SAVED.equals(status)&&!hasChanges();}
     boolean readOnly(){return doc!=null&&doc.store.readOnly();}
     boolean refreshPending(){return doc!=null&&doc.refreshError!=null&&!hasChanges();}
     @Override public void retryInk(){checkInk(true);}
@@ -67,6 +75,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         boolean loading,checkingInk,forceInk;
         String refreshError;
         int failedChecks;
+        long retryAt,lastWrite;
         volatile boolean closed;
         Document(PdfEntry e,Uri t) {
             entry=e;tree=t;store=new InkStore(app,t,e.parentId,e.name);store.bind(e);
@@ -229,6 +238,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         Document d=doc;
         if(d==null||d.closed||destroyed)return;
         d.forceInk|=force;
+        if(!d.forceInk&&SystemClock.uptimeMillis()<d.retryAt)return;
         if(opening||writing()||d.checkingInk||d.loading||hasChanges()||inkView.hasSelection())return;
         Map<Integer,InkStore.Page> before=new HashMap<>();
         for(Sheet p:d.sheets.values()){
@@ -268,6 +278,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         }
         boolean retry=d.forceInk;
         d.failedChecks=error==null?0:d.failedChecks+1;
+        d.retryAt=error==null?0:SystemClock.uptimeMillis()+InkSyncTiming.retryDelay(d.failedChecks);
         boolean update=!Objects.equals(error,d.refreshError)||d.failedChecks==2;
         d.refreshError=error;
         if(next!=null)for(Map.Entry<Integer,InkStore.Page> entry:next.entrySet()){
@@ -378,7 +389,8 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         long now=SystemClock.uptimeMillis();
         if(p.firstEditAt==0)p.firstEditAt=now;
         ui.removeCallbacks(p.delayed);
-        ui.postAtTime(p.delayed,Math.min(now+1050,p.firstEditAt+12000));
+        long bytes=p.edits.source==null?-1:p.edits.source.bytes();
+        ui.postAtTime(p.delayed,InkSyncTiming.saveAt(now,p.firstEditAt,p.owner.lastWrite,bytes));
         refresh();
     }
     @Override public void save(){
@@ -399,6 +411,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         if(p.saving){p.saveDue=true;return;}
         ui.removeCallbacks(p.delayed);
         p.saving=true;p.error=null;p.saveDue=false;p.firstEditAt=0;
+        p.owner.lastWrite=SystemClock.uptimeMillis();
         p.inFlight=p.edits.strokes;
         long version=p.version;
         InkStore.Page snapshot=p.edits;
@@ -454,7 +467,7 @@ final class ReaderSession implements ReaderScreen.Actions, PdfInkView.Callback {
         else if(selected()!=null&&selected().edits.strokes!=selected().edits.base)show("本机草稿");
         else if(doc.refreshError!=null)show((doc.failedChecks<2?"正在重试 · ":"笔迹刷新失败 · ")+doc.refreshError);
         else if(readOnly())show("旧版笔迹 · 只读");
-        else show("已保存");
+        else show(LOCAL_SAVED);
     }
     private void show(String message){
         if(destroyed || message.equals(status))return;

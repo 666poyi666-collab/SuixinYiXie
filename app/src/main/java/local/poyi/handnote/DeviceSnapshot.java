@@ -12,6 +12,7 @@ final class DeviceSnapshot {
     private final Map<String,Integer> events=new HashMap<>();
     private DeviceSnapshot(long at){this.at=at;}
     boolean stale(long now){return at>now+30_000||now-at>FRESH;}
+    boolean predates(long savedAt){return at<savedAt;}
     static int device(String brand,String manufacturer){
         String name=(brand+" "+manufacturer).toLowerCase(Locale.ROOT);
         if(name.contains("huawei"))return 1;
@@ -48,7 +49,7 @@ final class DeviceSnapshot {
                 case "offline":return "离线";
                 case "unknown":return "未确认";
                 case "busy":return "核对中";
-                default:return outstanding()<0?"待核对":outstanding()>0?"待接收":"已对齐";
+                default:return outstanding()<0?"待核对":outstanding()>0?"待接收":"无待收";
             }
         }
         String detail(){
@@ -86,12 +87,16 @@ final class DeviceSnapshot {
         for(int i=0;i<3;i++)if((value&(1<<i))!=0)known.add(NAMES[i]);
         return known.isEmpty()?"":String.join("、",known);
     }
+    String hint(long now,long savedAt){
+        if(!stale(now)&&predates(savedAt))return "等新报告";
+        return hint(now);
+    }
     String hint(long now){
         if(stale(now))return "状态待刷新";
         for(int i=0;i<3;i++)if(rows[i].outstanding()>0)
             return NAMES[i]+"待收 "+rows[i].outstanding();
         for(int i=0;i<3;i++)if(!rows[i].state.equals("online")||rows[i].outstanding()<0)
             return NAMES[i]+rows[i].label(false);
-        return "三端已对齐";
+        return "报告无待收";
     }
 }

@@ -207,6 +207,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         refreshSync();
     }
     private void switchScreen(boolean reading) {
+        watch.reading(reading);
         library.root.setVisibility(reading?View.GONE:View.VISIBLE);
         reader.root.setVisibility(reading?View.VISIBLE:View.GONE);
     }
@@ -382,8 +383,8 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
         if(monitor!=null)monitor.details(visible);
         if(visible){session.checkInk(false);checkStudies();refreshSync();}
     }
-    void checkSync(){
-        session.checkInk(true);
+    void checkSync(){session.checkInk(true);pollSync();}
+    void pollSync(){
         if(monitor!=null)monitor.check();
         checkStudies();refreshSync();
     }
@@ -419,7 +420,7 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
     private void updateReaderIndicator(){
         if(reader==null||!session.active())return;
         ReceiptBook.Stamp stamp=monitor==null?null:monitor.book.records.get(session.path());
-        if(stamp!=null&&(!stamp.matchesView(session.revision())||!"已保存".equals(session.status())))stamp=null;
+        if(stamp!=null&&(!stamp.matchesView(session.revision())||!session.locallySaved()))stamp=null;
         reader.receipt(stamp,monitor==null?"":monitor.issue);
     }
     void refreshSync(){
@@ -433,8 +434,9 @@ public final class MainActivity extends Activity implements LibraryScreen.Action
                 monitor==null?null:monitor.book,tasks);
         boolean useReport=monitor!=null&&monitor.devices!=null&&!label.alert&&!unlinked
                 &&monitor.book.pending()==0&&tasks==0;
-        String hint=useReport?monitor.devices.hint(System.currentTimeMillis()):label.text;
-        boolean ready=useReport?"三端已对齐".equals(hint):label.confirmed;
+        String hint=useReport?monitor.devices.hint(System.currentTimeMillis(),monitor.book.latestSave()):label.text;
+        // Empty queues are a snapshot, not a receipt for the last visible stroke.
+        boolean ready=!useReport&&label.confirmed;
         library.syncState(hint,label.alert?Ui.GOLD:ready?Ui.GREEN:Ui.SUB,ready);
         updateReaderIndicator();
         syncPanel.display(monitor,session,vault==null?Collections.emptyList():vault.copies,stats,studyIssue);

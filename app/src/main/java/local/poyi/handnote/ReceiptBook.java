@@ -96,6 +96,11 @@ final class ReceiptBook {
             catch(Exception unreadable){/* An incomplete or missing file remains unverified. */}
         }
     }
+    long latestSave(){
+        long latest=0;
+        for(Stamp stamp:records.values())latest=Math.max(latest,stamp.savedAt);
+        return latest;
+    }
     int aligned(){
         int n=0;for(Stamp s:records.values())if(s.aligned)n++;return n;
     }

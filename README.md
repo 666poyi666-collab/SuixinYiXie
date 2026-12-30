@@ -2,13 +2,13 @@
 
 Android 平板读 PDF、手写和做题，电脑继续使用 Obsidian。两端通过同一份笔迹文件接续编辑，ChatGPT 按完整路径和物理页读取电脑能核实的作答。
 
-**[项目交接](docs/项目交接.md)** · [当前进度](docs/当前进度.md) · [0.10.3 验证与限制](docs/验证/0.10.3.md) · [公开预发布](https://github.com/666poyi666-collab/SuixinYiXie/releases/tag/v0.10.3)
+**[项目交接](docs/项目交接.md)** · [当前进度](docs/当前进度.md) · [0.10.4 验证与限制](docs/验证/0.10.4.md) · [公开预发布](https://github.com/666poyi666-collab/SuixinYiXie/releases/tag/v0.10.4)
 
 ## 当前版本
 
-**[下载随心一写 0.10.3 APK](https://github.com/666poyi666-collab/SuixinYiXie/releases/download/v0.10.3/SuixinYiXie-0.10.3.apk)**　2026-12-29 预览。使用 0.9.3 或更高版本，停笔保存后点书库应用名检查更新。无需登录。
+**[下载随心一写 0.10.4 APK](https://github.com/666poyi666-collab/SuixinYiXie/releases/download/v0.10.4/SuixinYiXie-0.10.4.apk)**　2026-12-30 预览。使用 0.9.3 或更高版本，停笔保存后点书库应用名检查更新。无需登录。
 
-- **笔迹刷新**　停笔后自动核对已打开的页。切回应用或点同步中心右上角刷新，可主动重读。传输未完成时保留原画面。v2 旧笔迹只读。
+- **笔迹同步**　[0.10.4](docs/验证/0.10.4.md) 缩短停笔保存和前台刷新等待。文件由 Syncthing 传输。换设备前，等本机保存并在接收端核对最后一笔。
 - **插件**　点名称直接打开对应网页。错题复习默认进入今日，数学笔记另有总览、背板书和记忆卡。插件自身的页签和统计保留。
 - **同步中心**　分列电脑、华为、联想。查看讲义、笔迹和学习进度待收项，点设备看最近联机时间。打开过期的报告会看到「待刷新」。
 - **学习进度**　主动提交后先保存在平板，Syncthing 负责传输。电脑[学习收件](plugin/study-inbox/README.md)可自动签收。正式导入前还要本人勾选确认。

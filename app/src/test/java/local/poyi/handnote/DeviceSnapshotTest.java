@@ -24,9 +24,22 @@ public class DeviceSnapshotTest {
         json.put("lenovo",device("offline",0,0,0,5047));
         assertEquals("联想离线",DeviceSnapshot.parse(json.toString()).hint(NOW));
         json.put("lenovo",device("online",0,0,0,5047));
-        assertEquals("三端已对齐",DeviceSnapshot.parse(json.toString()).hint(NOW));
+        assertEquals("报告无待收",DeviceSnapshot.parse(json.toString()).hint(NOW));
         json.getJSONObject("lenovo").put("queue",JSONObject.NULL);
         assertEquals("联想待核对",DeviceSnapshot.parse(json.toString()).hint(NOW));
+    }
+    @Test public void snapshotIsNotAReceiptForALaterSave()throws Exception{
+        DeviceSnapshot d=DeviceSnapshot.parse(sample().put("lenovo",device("online",0,0,0,3)).toString());
+        assertEquals("无待收",d.rows[2].label(false));
+        ReceiptBook book=new ReceiptBook();
+        assertEquals("报告无待收",d.hint(NOW,book.latestSave()));
+        book.put(new ReceiptBook.Stamp("a.pdf","00000000000000000000000000000001",2,NOW+1));
+        book.put(new ReceiptBook.Stamp("b.pdf","00000000000000000000000000000002",1,NOW-1000));
+        assertEquals("等新报告",d.hint(NOW+25,book.latestSave()));
+        assertTrue(d.predates(book.latestSave()));
+        assertEquals("状态待刷新",d.hint(NOW+180001,book.latestSave()));
+        assertEquals("待刷新",d.rows[2].label(true));
+        assertEquals(2,book.pending());
     }
     @Test public void malformedOrPartialSnapshotsCannotTurnGreen()throws Exception{
         assertNull(DeviceSnapshot.parse(null));assertNull(DeviceSnapshot.parse("{"));

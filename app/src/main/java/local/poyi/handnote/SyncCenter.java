@@ -63,7 +63,7 @@ final class SyncCenter {
         probe=u.primary("检测电脑连接",main::probeSync);u.add(foot,probe,0,42);
         u.divider(sheet,false);u.add(sheet,foot,-1,62);
     }
-    private void checkAgain(){studyScheduled=false;if(showing&&root.isAttachedToWindow())main.checkSync();}
+    private void checkAgain(){studyScheduled=false;if(showing&&root.isAttachedToWindow())main.pollSync();}
     void hide(){main.syncDetails(false);showing=false;studyScheduled=false;root.removeCallbacks(check);root.setVisibility(View.GONE);}
     boolean visible(){return showing;}
     void show(){
@@ -114,16 +114,18 @@ final class SyncCenter {
             caption("保持电脑 Obsidian 和两端同步应用运行。收到设备报告后，这里会分开显示电脑、华为和联想。");
             return;
         }
-        boolean stale=d.stale(System.currentTimeMillis());
-        section("设备收件",clock.format(new Date(d.at))+(stale?" · 上次记录":" · 电脑核对"));
+        boolean expired=d.stale(System.currentTimeMillis());
+        boolean older=d.predates(sync.book.latestSave());
+        boolean stale=expired||older;
+        section("设备收件",(expired?clock:stamp).format(new Date(d.at))+(stale?" · 上次记录":" · 电脑报告"));
         int local=DeviceSnapshot.device(android.os.Build.BRAND,android.os.Build.MANUFACTURER);
         for(int i=0;i<3;i++){
             DeviceSnapshot.Device dev=d.rows[i];
             String name=DeviceSnapshot.NAMES[i]+(i==local?" · 本机":"");
             String tag=dev.label(stale);
-            int tone=stale?SUB:dev.outstanding()>0||"error".equals(dev.state)?GOLD:"已对齐".equals(tag)?GREEN:SUB;
-            String detail=dev.detail();
-            if(stale||!"online".equals(dev.state))detail="上次记录  ·  "+detail;
+            int tone=!stale&&(dev.outstanding()>0||"error".equals(dev.state))?GOLD:SUB;
+            String detail=dev.outstanding()==0?"":dev.detail();
+            if(!detail.isEmpty()&&(stale||!"online".equals(dev.state)))detail="上次记录  ·  "+detail;
             LinearLayout item=row(i==0?ic_device:ic_tablet,name,detail,tag,tone);
             String seen=dev.seen>0?clock.format(new Date(dev.seen)):"尚无记录";
             String extra=dev.other<0?"":("\n其他文件 "+dev.other+" 项，页面缓存 "+dev.cache+" 项。");
@@ -131,8 +133,10 @@ final class SyncCenter {
                 "\n最近联机  "+seen+"\n当时状态  "+dev.label(false)+"\n\n"+dev.detail()+extra+
                 "\n\n只反映已入索引的文件。离线后的新改动、未提交草稿和正式导入需另行核实。"));
         }
-        if(stale)caption("报告已超过有效时间。请打开 Syncthing，确认电脑和两台平板都在运行。");
-        if(stats!=null&&!stats.latest.isEmpty()){
+        if(expired)caption("报告已过期，请确认 Syncthing 与电脑 Obsidian 正在运行。");
+        else if(older)caption("报告早于本机最近一次保存，正在等待新报告。");
+        else caption("只统计报告中的讲义、笔迹和学习进度。换设备前请核对最后一笔。");
+        if(!stale&&stats!=null&&!stats.latest.isEmpty()){
             String reached=d.arrivals(stats.latest);
             String topic=Subjects.index(stats.subject)>=0?stats.subject:"学习";
             caption("最近提交  ·  "+topic+" "+clock.format(new Date(stats.latestTime))+
@@ -146,7 +150,7 @@ final class SyncCenter {
         int tone=BLUE,icon=ic_cloud;
         if(sync==null){
             title="先选择讲义库";description="选择与电脑共享的文件夹，才能核对笔迹。";
-        }else if(session.active()&&(!"已保存".equals(session.status())||session.hasChanges())){
+        }else if(session.active()&&!session.locallySaved()){
             title=session.status().isEmpty()?"正在保存本机笔迹":session.status();
             if(session.refreshPending())description="正在保留原画面。可点右上角刷新，读到新内容后再继续写。";
             else if(session.readOnly())description="可查看旧笔迹，当前讲义不会写回。";
@@ -183,7 +187,7 @@ final class SyncCenter {
     private void recent(SyncMonitor sync,ReaderSession session,ReceiptBook records){
         String path=session.path();
         ReceiptBook.Stamp active=records.records.get(path);
-        boolean dirty=session.active()&&(session.hasChanges()||!"已保存".equals(session.status()));
+        boolean dirty=session.active()&&!session.locallySaved();
         boolean separate=!path.isEmpty()&&(active==null||dirty||!active.matchesView(session.revision()));
         if(records.records.isEmpty()&&!separate)return;
         section("最近笔迹",sync!=null&&sync.lastCheck>0?stamp.format(new Date(sync.lastCheck))+" 核对":"");
@@ -273,9 +277,9 @@ final class SyncCenter {
         int scrollY=scroll.getScrollY();
         body.removeAllViews();
         ReceiptBook records=sync==null?new ReceiptBook():sync.book;
-        devices(sync,stats);
         if(sync==null||sync.devices==null||!sync.issue.isEmpty()||sync.waitingToWrite||records.pending()>0||
-                session.active()&&(session.hasChanges()||!"已保存".equals(session.status())))summary(sync,session,records);
+                session.active()&&!session.locallySaved())summary(sync,session,records);
+        devices(sync,stats);
         recent(sync,session,records);
         u.divider(body,false);connection(sync);
         int unresolved=main.unverifiedCopies()+main.shelfAlerts().size();

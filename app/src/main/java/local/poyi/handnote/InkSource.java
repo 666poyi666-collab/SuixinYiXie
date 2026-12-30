@@ -29,6 +29,8 @@ final class InkSource {
         }
     }
 
+    long bytes(){return address==null?0:size>0?size:-1;}
+
     boolean same(InkSource other){
         return other!=null&&Objects.equals(address,other.address)&&size==other.size
                 &&modified==other.modified&&Arrays.equals(header,other.header);
